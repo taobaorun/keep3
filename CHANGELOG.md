@@ -2,7 +2,7 @@
 
 All notable user-facing changes to Keep3 are recorded here.
 
-## [1.0.6] - Unreleased
+## [1.0.6] - 2026-12-12
 
 ### Changed
 
