@@ -3,266 +3,310 @@ import SwiftUI
 struct ItemEditorView: View {
   let item: FocusItem
   let position: Int
-  let itemCount: Int
-  let isCurrentFocus: Bool
-  let onUpdate: (String, String, [String]) -> Void
-  let onMakeCurrent: () -> Void
-  let onMove: (Int) -> Void
-  let onArchive: () -> Void
+  let scene: CardScene
+  // Snapshot these flags so an outgoing card keeps its contents during removal.
+  let model: AppModel
+  let expanded: Bool
+  let current: Bool
+  let count: Int
   let onDelete: () -> Void
+  let dragHandle: CardDragHandle
+  @Environment(\.reduceCardMotion) private var reduceMotion
+  @Environment(\.colorScheme) private var scheme
+  @State private var hovering = false
 
+  private var accent: Color { scene.color(dark: scheme == .dark, accent: true) }
+
+  var body: some View {
+    GeometryReader { proxy in
+      let height = proxy.size.height
+      ZStack(alignment: .topLeading) {
+        if expanded {
+          CardContents(item: item, accent: accent) { title, details, notes in
+            model.updateItem(id: item.id, title: title, details: details, subitems: notes)
+          }
+          .frame(
+            width: min(proxy.size.width * 0.61, proxy.size.width - 255),
+            height: max(0, height - 35), alignment: .topLeading
+          )
+          .padding(.top, 17)
+          .padding(.leading, 74)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -12)))
+
+          actions
+            .padding(.top, 15)
+            .padding(.trailing, 16)
+            .frame(maxWidth: .infinity, alignment: .topTrailing)
+            .transition(.opacity)
+        }
+
+        HStack(spacing: 14) {
+          CardNumber(position: position, scene: scene)
+            .overlay(alignment: .bottom) {
+              if hovering && count > 1 {
+                Image(systemName: "line.3.horizontal")
+                  .font(.caption2).foregroundStyle(accent).offset(y: 12)
+              }
+            }
+            .frame(height: 38)
+            .overlay { dragHandle }
+            .help("拖动调整优先级")
+            .accessibilityElement(children: .ignore)
+            .accessibilityHidden(!expanded)
+            .accessibilityAddTraits([.isButton, .isSelected])
+            .accessibilityAction { model.selectItem(id: item.id) }
+            .accessibilityLabel(itemLabel)
+            .accessibilityIdentifier("editor.item.\(position)")
+
+          if !expanded {
+            Button {
+              model.selectItem(id: item.id)
+            } label: {
+              Text(item.title)
+                .font(.system(size: 17, weight: .semibold))
+                .lineLimit(1)
+                .frame(width: max(40, proxy.size.width - 246), height: height, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(itemLabel)
+            .accessibilityIdentifier("editor.item.\(position)")
+            .transition(.opacity)
+          }
+        }
+        .frame(height: expanded ? 38 : height)
+        .padding(.top, expanded ? 14 : 0)
+        .padding(.leading, 20)
+
+        HStack(spacing: 9) {
+          if current {
+            Label("当前重点", systemImage: "scope")
+              .font(.system(size: 12, weight: .semibold))
+              .foregroundStyle(accent)
+              .padding(.horizontal, 11)
+              .frame(height: 31)
+              .background(.thickMaterial, in: Capsule())
+              .overlay(Capsule().strokeBorder(.white.opacity(0.7)))
+              .accessibilityIdentifier("editor.currentFocus")
+          } else {
+            Button("设为当前", systemImage: "scope") {
+              model.setCurrentFocus(id: item.id)
+            }
+            .accessibilityLabel("设为当前重点")
+            .accessibilityIdentifier(
+              expanded ? "editor.makeCurrent" : "editor.makeCurrent.\(position)")
+          }
+          Button {
+            if expanded { model.collapseEditor() } else { model.selectItem(id: item.id) }
+          } label: {
+            Image(systemName: "chevron.down")
+              .rotationEffect(.degrees(expanded ? 180 : 0))
+          }
+          .accessibilityLabel(expanded ? "收起第 \(position) 件" : "展开第 \(position) 件")
+          .accessibilityIdentifier("editor.toggle.\(position)")
+        }
+        .buttonStyle(CardActionStyle())
+        .padding(.trailing, 16)
+        .padding(.bottom, expanded ? 16 : 0)
+        .frame(
+          maxWidth: .infinity, maxHeight: .infinity,
+          alignment: expanded ? .bottomTrailing : .trailing)
+      }
+      .frame(width: proxy.size.width, height: height, alignment: .topLeading)
+      .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+      .background {
+        CardArtwork(scene: scene, expanded: expanded)
+        if !expanded {
+          Color.clear.contentShape(Rectangle()).onTapGesture { model.selectItem(id: item.id) }
+        }
+      }
+      .onHover { hovering = $0 }
+    }
+  }
+
+  private var itemLabel: String {
+    "第 \(position) 件，\(item.title)\(current ? "，当前重点" : "")"
+  }
+
+  private var actions: some View {
+    HStack(spacing: 6) {
+      Button("上移", systemImage: "arrow.up") { model.moveItem(id: item.id, to: position - 2) }
+        .disabled(position == 1)
+        .help("提高优先级")
+        .accessibilityIdentifier("editor.moveUp")
+      Button("下移", systemImage: "arrow.down") { model.moveItem(id: item.id, to: position) }
+        .disabled(position == count)
+        .help("降低优先级")
+        .accessibilityIdentifier("editor.moveDown")
+      Button("归档", systemImage: "archivebox") { model.archiveItem(id: item.id) }
+        .help("归档到历史记录")
+        .accessibilityIdentifier("editor.archive")
+      Menu {
+        Button("永久删除…", systemImage: "trash", role: .destructive, action: onDelete)
+          .accessibilityIdentifier("editor.permanentDelete")
+      } label: {
+        Image(systemName: "ellipsis")
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .frame(width: 31, height: 31)
+      .background(.regularMaterial, in: Circle())
+      .overlay(Circle().strokeBorder(.white.opacity(0.5)).allowsHitTesting(false))
+      .tint(.primary)
+      .accessibilityLabel("更多")
+      .accessibilityIdentifier("editor.moreActions")
+    }
+    .labelStyle(.iconOnly)
+    .buttonStyle(CardActionStyle())
+  }
+}
+
+private struct CardContents: View {
+  let accent: Color
+  let onUpdate: (String, String, [String]) -> Void
   @State private var title: String
   @State private var details: String
   @State private var subitems: [String]
-  @State private var confirmsDeletion = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @FocusState private var focused: Field?
 
-  init(
-    item: FocusItem,
-    position: Int,
-    itemCount: Int,
-    isCurrentFocus: Bool,
-    onUpdate: @escaping (String, String, [String]) -> Void,
-    onMakeCurrent: @escaping () -> Void,
-    onMove: @escaping (Int) -> Void,
-    onArchive: @escaping () -> Void,
-    onDelete: @escaping () -> Void
-  ) {
-    self.item = item
-    self.position = position
-    self.itemCount = itemCount
-    self.isCurrentFocus = isCurrentFocus
+  private enum Field: Hashable {
+    case title
+    case note(Int)
+  }
+
+  init(item: FocusItem, accent: Color, onUpdate: @escaping (String, String, [String]) -> Void) {
+    self.accent = accent
     self.onUpdate = onUpdate
-    self.onMakeCurrent = onMakeCurrent
-    self.onMove = onMove
-    self.onArchive = onArchive
-    self.onDelete = onDelete
     _title = State(initialValue: item.title)
     _details = State(initialValue: item.details)
     _subitems = State(initialValue: item.subitems)
   }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 24) {
-        HStack {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("第 \(position) 件")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-            Text(isCurrentFocus ? "当前重点" : "重点事项")
-              .font(.title2)
-              .fontWeight(.semibold)
-          }
+    VStack(alignment: .leading, spacing: 3) {
+      TextField("这件事是什么？", text: $title)
+        .font(.system(size: 21, weight: .semibold))
+        .focused($focused, equals: .title)
+        .padding(.vertical, 3)
+        .accessibilityLabel("事项标题")
+        .accessibilityIdentifier("editor.title")
+      ScrollViewReader { scroll in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 7) {
+            CardDetailsEditor(text: $details, accent: accent)
+              .padding(.horizontal, -DetailsTextView.inset.width)
 
-          Spacer()
-
-          currentFocusStatus
-        }
-
-        VStack(alignment: .leading, spacing: 8) {
-          Text("标题")
-            .font(.headline)
-          TextField("这件事是什么？", text: titleBinding)
-            .font(.body.weight(.regular))
-            .accessibilityLabel("事项标题")
-            .accessibilityIdentifier("editor.title")
-          Text("\(title.count) / \(FocusItem.maximumTitleLength)")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-
-        VStack(alignment: .leading, spacing: 8) {
-          Text("说明")
-            .font(.headline)
-          TextEditor(text: detailsBinding)
-            .font(.body.weight(.regular))
-            .frame(minHeight: 100)
-            .padding(4)
-            .background(.background)
-            .overlay {
-              RoundedRectangle(cornerRadius: 6)
-                .stroke(.separator)
-            }
-            .accessibilityLabel("事项说明")
-            .accessibilityIdentifier("editor.details")
-          Text("\(details.count) / \(FocusItem.maximumDetailsLength)")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-
-        VStack(alignment: .leading, spacing: 10) {
-          HStack {
-            Text("补充说明")
-              .font(.headline)
-            Spacer()
-            Text("\(subitems.count) / \(FocusItem.maximumSubitemCount)")
-              .font(.caption.monospacedDigit())
-              .foregroundStyle(.secondary)
-          }
-
-          ForEach(subitems.indices, id: \.self) { index in
-            HStack(spacing: 8) {
-              TextField(
-                "补充说明 \(index + 1)",
-                text: subitemBinding(at: index)
-              )
-              .font(.body.weight(.regular))
-              .accessibilityLabel("补充说明 \(index + 1)")
-              .accessibilityIdentifier("editor.subitem.\(index + 1)")
-
-              Button {
-                removeSubitem(at: index)
-              } label: {
-                Image(systemName: "minus.circle")
+            ForEach(subitems.indices, id: \.self) { index in
+              HStack(spacing: 7) {
+                Image(systemName: "minus").font(.caption2).foregroundStyle(accent)
+                TextField(
+                  "补充说明 \(index + 1)",
+                  text: Binding(
+                    get: { subitems.indices.contains(index) ? subitems[index] : "" },
+                    set: { if subitems.indices.contains(index) { subitems[index] = $0 } }
+                  )
+                )
+                .focused($focused, equals: .note(index))
+                .accessibilityLabel("补充说明 \(index + 1)")
+                .accessibilityIdentifier("editor.subitem.\(index + 1)")
+                Button {
+                  subitems.remove(at: index)
+                } label: {
+                  Image(systemName: "xmark").font(.caption2).frame(width: 21, height: 20)
+                }
+                .buttonStyle(.plain)
+                .opacity(focused == .note(index) ? 0.7 : 0.33)
+                .accessibilityLabel("移除补充说明 \(index + 1)")
+                .accessibilityIdentifier("editor.removeSubitem.\(index + 1)")
               }
-              .buttonStyle(.borderless)
-              .accessibilityLabel("移除补充说明 \(index + 1)")
-              .accessibilityIdentifier(
-                "editor.removeSubitem.\(index + 1)"
-              )
+              .id(index)
+            }
+            if subitems.count < FocusItem.maximumSubitemCount {
+              Button("补充说明", systemImage: "plus") { subitems.append("") }
+                .font(.system(size: 12, weight: .medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(accent)
+                .accessibilityLabel("添加补充说明")
+                .accessibilityIdentifier("editor.addSubitem")
             }
           }
-
-          Button("添加补充说明", systemImage: "plus", action: addSubitem)
-            .disabled(subitems.count >= FocusItem.maximumSubitemCount)
-            .accessibilityIdentifier("editor.addSubitem")
+          .padding(.horizontal, DetailsTextView.inset.width)
+          .padding(.bottom, 5)
         }
-
-        Divider()
-
-        HStack {
-          Button("上移", systemImage: "arrow.up") {
-            onMove(position - 2)
+        .padding(.horizontal, -DetailsTextView.inset.width)
+        .onChange(of: subitems.count) { previous, count in
+          if count > previous {
+            focused = .note(count - 1)
+            scroll.scrollTo(count - 1, anchor: .bottom)
           }
-          .disabled(position == 1)
-          .accessibilityIdentifier("editor.moveUp")
-
-          Button("下移", systemImage: "arrow.down") {
-            onMove(position)
-          }
-          .disabled(position == itemCount)
-          .accessibilityIdentifier("editor.moveDown")
-
-          Spacer()
-
-          Button("归档", systemImage: "archivebox", action: onArchive)
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .accessibilityIdentifier("editor.archive")
-
-          Menu {
-            Button("永久删除…", systemImage: "trash", role: .destructive) {
-              confirmsDeletion = true
-            }
-            .accessibilityIdentifier("editor.permanentDelete")
-          } label: {
-            Label("更多", systemImage: "ellipsis.circle")
-          }
-          .tint(.primary)
-          .accessibilityIdentifier("editor.moreActions")
         }
       }
-      .padding(28)
     }
-    .confirmationDialog(
-      "永久删除“\(item.title)”？",
-      isPresented: $confirmsDeletion
-    ) {
-      Button("永久删除", role: .destructive, action: onDelete)
-        .accessibilityIdentifier("editor.confirmDelete")
-      Button("取消", role: .cancel) {}
-        .accessibilityIdentifier("editor.cancelDelete")
-    } message: {
-      Text("这件事不会保存在历史记录中，且无法恢复。")
+    .textFieldStyle(.plain)
+    .focusEffectDisabled()
+    .tint(accent)
+    .onChange(of: title) { save() }
+    .onChange(of: details) { save() }
+    .onChange(of: subitems) { save() }
+  }
+
+  private func save() { onUpdate(title, details, subitems) }
+}
+
+// Limit mouse tracking to the rank so selecting and dragging text remains native.
+struct CardDragHandle: NSViewRepresentable {
+  enum Change {
+    case click
+    case move(CGFloat)
+    case release(CGFloat)
+    case cancel
+  }
+
+  let onChange: (Change) -> Void
+
+  func makeNSView(context: Context) -> HandleView {
+    let view = HandleView()
+    view.onChange = onChange
+    return view
+  }
+
+  func updateNSView(_ view: HandleView, context: Context) {
+    view.onChange = onChange
+  }
+
+  final class HandleView: NSView {
+    var onChange: ((Change) -> Void)?
+    private var startY: CGFloat?
+    private var moving = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func resetCursorRects() {
+      addCursorRect(bounds, cursor: .openHand)
     }
-  }
 
-  private var currentFocusStatus: some View {
-    ZStack(alignment: .trailing) {
-      if isCurrentFocus {
-        Label("当前重点", systemImage: "scope")
-          .font(.callout)
-          .accessibilityIdentifier("editor.currentFocus")
-          .transition(currentFocusInsertionTransition)
-      } else {
-        Button("设为当前重点", systemImage: "scope", action: onMakeCurrent)
-          .accessibilityIdentifier("editor.makeCurrent")
-          .transition(currentFocusRemovalTransition)
-      }
+    override func mouseDown(with event: NSEvent) {
+      startY = event.locationInWindow.y
+      moving = false
     }
-    .frame(minWidth: 150, alignment: .trailing)
-    .accessibilityElement(children: .contain)
-  }
 
-  private var currentFocusInsertionTransition: AnyTransition {
-    let transition =
-      reduceMotion
-      ? AnyTransition.opacity
-      : .opacity.combined(with: .scale(scale: 0.97, anchor: .trailing))
-    return transition.animation(
-      InteractionMotion.strongEaseOut(
-        duration:
-          reduceMotion
-          ? InteractionMotion.reducedMotionDuration
-          : InteractionMotion.stateChangeDuration
-      )
-    )
-  }
-
-  private var currentFocusRemovalTransition: AnyTransition {
-    .opacity.animation(
-      InteractionMotion.strongEaseOut(
-        duration:
-          reduceMotion
-          ? InteractionMotion.reducedMotionDuration
-          : InteractionMotion.pressInDuration
-      )
-    )
-  }
-
-  private var titleBinding: Binding<String> {
-    Binding(
-      get: { title },
-      set: { value in
-        title = value
-        onUpdate(value, details, subitems)
-      }
-    )
-  }
-
-  private var detailsBinding: Binding<String> {
-    Binding(
-      get: { details },
-      set: { value in
-        details = value
-        onUpdate(title, value, subitems)
-      }
-    )
-  }
-
-  private func subitemBinding(at index: Int) -> Binding<String> {
-    Binding(
-      get: { subitems[index] },
-      set: { value in
-        var updatedSubitems = subitems
-        updatedSubitems[index] = value
-        subitems = updatedSubitems
-        onUpdate(title, details, updatedSubitems)
-      }
-    )
-  }
-
-  private func addSubitem() {
-    guard subitems.count < FocusItem.maximumSubitemCount else {
-      return
+    override func mouseDragged(with event: NSEvent) {
+      guard let startY else { return }
+      let distance = startY - event.locationInWindow.y
+      guard moving || abs(distance) > 3 else { return }
+      moving = true
+      onChange?(.move(distance))
     }
-    subitems.append("")
-    onUpdate(title, details, subitems)
-  }
 
-  private func removeSubitem(at index: Int) {
-    subitems.remove(at: index)
-    onUpdate(title, details, subitems)
+    override func mouseUp(with event: NSEvent) {
+      guard let startY else { return }
+      self.startY = nil
+      onChange?(moving ? .release(startY - event.locationInWindow.y) : .click)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+      startY = nil
+      onChange?(.cancel)
+    }
   }
 }

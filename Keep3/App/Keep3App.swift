@@ -51,7 +51,9 @@ struct Keep3App: App {
     .commands {
       AppCommands(
         updateController: appDelegate.updateController,
-        onOpenSettings: appDelegate.openSettings
+        onOpenSettings: appDelegate.openSettings,
+        onOpenCards: appDelegate.openCards,
+        onOpenHistory: appDelegate.openHistory
       )
     }
   }
@@ -60,11 +62,20 @@ struct Keep3App: App {
 private struct AppCommands: Commands {
   @ObservedObject var updateController: SparkleUpdateController
   let onOpenSettings: () -> Void
+  let onOpenCards: () -> Void
+  let onOpenHistory: () -> Void
 
   var body: some Commands {
     CommandGroup(replacing: .appSettings) {
       Button("Settings…", action: onOpenSettings)
         .keyboardShortcut(",", modifiers: .command)
+    }
+
+    CommandGroup(after: .windowArrangement) {
+      Button("重点卡片", action: onOpenCards)
+        .keyboardShortcut("1", modifiers: .command)
+      Button("历史记录", action: onOpenHistory)
+        .keyboardShortcut("2", modifiers: .command)
     }
 
     CommandGroup(after: .appInfo) {
@@ -89,6 +100,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     MediaPlayerApplicationActivator.live
   private let surfaceHapticFeedback = AppKitSurfaceHapticFeedback()
   lazy var updateController = AppDelegate.makeUpdateController()
+
+  func openCards() {
+    editorWindowController.showEditor()
+  }
+
+  func openHistory() {
+    editorWindowController.showHistory()
+  }
 
   func openSettings() {
     editorWindowController.showSettings()

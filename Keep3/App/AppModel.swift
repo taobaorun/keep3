@@ -236,6 +236,11 @@ final class AppModel: ObservableObject {
     }
   }
 
+  func collapseEditor() {
+    selectedItemID = nil
+    editorMessage = nil
+  }
+
   func selectItem(id: UUID) {
     guard state.items.contains(where: { $0.id == id }) else {
       editorMessage = "找不到这件事。"

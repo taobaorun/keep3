@@ -39,8 +39,6 @@ struct SettingsView: View {
       rotationSettings
     case .interaction:
       interactionSettings
-    case .accessibility:
-      accessibilitySettings
     case .media:
       MediaSettingsView(preferences: mediaPreferences)
     case .calendar:
@@ -116,19 +114,29 @@ struct SettingsView: View {
   }
 
   private var interactionSettings: some View {
-    GroupBox("顶部表面") {
-      VStack(alignment: .leading, spacing: 10) {
-        Label("悬停：从硬件状态轻量预览", systemImage: "cursorarrow.motionlines")
-        Label("点击：展开当前组件", systemImage: "hand.tap")
-        Label("上下双指：改变层级并切换组件", systemImage: "arrow.up.arrow.down")
-        Label("左右双指：播放器切歌", systemImage: "arrow.left.arrow.right")
+    VStack(alignment: .leading, spacing: 20) {
+      GroupBox("重点卡片") {
+        VStack(alignment: .leading, spacing: 8) {
+          Toggle(
+            "启用卡片动效",
+            isOn: Binding(
+              get: { preferences.isCardMotionEnabled },
+              set: { preferences.setCardMotionEnabled($0) }
+            )
+          )
+          .accessibilityIdentifier("settings.cardMotion")
+          Text("展开、调整优先级、归档和删除时播放动效。系统开启“减少动态效果”时自动停用。")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
       }
-    }
-  }
-
-  private var accessibilitySettings: some View {
-    GroupBox("系统辅助功能") {
-      Text("减少动态效果和减少透明度会在运行时覆盖预览，而不会改写你的设置。")
+      GroupBox("顶部表面") {
+        VStack(alignment: .leading, spacing: 10) {
+          Label("悬停以预览，点击展开当前组件", systemImage: "cursorarrow.motionlines")
+          Label("双指上下滑动切换层级和组件", systemImage: "arrow.up.arrow.down")
+          Label("双指左右滑动切歌", systemImage: "arrow.left.arrow.right")
+        }
+      }
     }
   }
 

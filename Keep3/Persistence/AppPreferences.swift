@@ -19,6 +19,7 @@ final class AppPreferences: ObservableObject {
     static let expansionTrigger = "expansionTrigger"
     static let capsuleWidth = "capsuleWidth"
     static let backgroundOpacity = "backgroundOpacity"
+    static let isCardMotionEnabled = "isCardMotionEnabled"
     static let itemSwitchEffect = "itemSwitchEffect"
   }
 
@@ -31,6 +32,7 @@ final class AppPreferences: ObservableObject {
   @Published private(set) var expansionTrigger: SurfaceExpansionTrigger
   @Published private(set) var capsuleWidth: Double
   @Published private(set) var backgroundOpacity: Double
+  @Published private(set) var isCardMotionEnabled: Bool
   @Published private(set) var itemSwitchEffect: FocusItemSwitchEffect
 
   var onChange: (() -> Void)?
@@ -56,6 +58,7 @@ final class AppPreferences: ObservableObject {
     backgroundOpacity =
       (defaults.object(forKey: Key.backgroundOpacity) as? Double ?? 0.94)
       .clamped(to: Self.backgroundOpacityRange)
+    isCardMotionEnabled = defaults.object(forKey: Key.isCardMotionEnabled) as? Bool ?? true
     itemSwitchEffect =
       defaults.string(forKey: Key.itemSwitchEffect)
       .flatMap(FocusItemSwitchEffect.init(rawValue:)) ?? .instant
@@ -119,6 +122,13 @@ final class AppPreferences: ObservableObject {
       value: value.clamped(to: Self.backgroundOpacityRange),
       key: Key.backgroundOpacity
     )
+  }
+
+  // The editor observes this directly. A card preference must not reset notch rotation.
+  func setCardMotionEnabled(_ enabled: Bool) {
+    guard isCardMotionEnabled != enabled else { return }
+    isCardMotionEnabled = enabled
+    defaults.set(enabled, forKey: Key.isCardMotionEnabled)
   }
 
   func setItemSwitchEffect(_ value: FocusItemSwitchEffect) {
