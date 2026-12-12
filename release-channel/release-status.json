@@ -3,23 +3,23 @@
   "signed": {
     "repository": "taobaorun/keep3",
     "canonicalOrigin": "https://taobaorun.github.io",
-    "sequence": 31,
-    "version": "1.0.5",
-    "build": 6,
-    "tag": "v1.0.5",
+    "sequence": 32,
+    "version": "1.0.6",
+    "build": 8,
+    "tag": "v1.0.6",
     "trustState": "unsigned",
-    "publishedAt": "2026-12-12T15:46:29Z",
+    "publishedAt": "2026-12-12T15:56:03Z",
     "keyId": "keep3-release-metadata-production",
-    "expiresAt": "2027-03-12T15:46:29Z",
-    "state": "Converged",
-    "candidateManifestUrl": "https://taobaorun.github.io/keep3/release-channel/releases/v1.0.5/manifest.json",
+    "expiresAt": "2027-03-12T15:56:03Z",
+    "state": "Promoting",
+    "candidateManifestUrl": "https://taobaorun.github.io/keep3/release-channel/releases/v1.0.6/manifest.json",
     "currentManifestUrl": "https://taobaorun.github.io/keep3/release-channel/releases/v1.0.5/manifest.json",
-    "message": "Stable release discovery freshness was renewed.",
+    "message": "Passive channels are converging.",
     "fallbackUrl": "https://github.com/taobaorun/keep3/releases"
   },
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "keep3-release-metadata-production",
-    "value": "WhuicUj3KukgChdrY+v//EGUOXuzqTbVtVcqSltqXgB9BToYsaVnsncpjRDaqByez9VGpBJVxrm4ZS262Y1kAw=="
+    "value": "vSU0X6QcMzLQgjedbo5awuuZFY8LQW4G+fAkj8Bai7zQ69Lxxlm4paEnhUlmC527l1twWrb0d0FKnPk5pdzuDg=="
   }
 }
