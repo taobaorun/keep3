@@ -1,0 +1,34 @@
+website/tests/pages-export.test.mjs
+  s_1258edea7ad543::t_a8c81d86acbae8 16-23
+website/app/page.tsx
+  s_1258edea7ad543::t_a8c81d86acbae8 2,52
+website/tests/rendered-html.test.mjs
+  s_1258edea7ad543::t_a8c81d86acbae8 47-54
+website/app/components/launch-film.css
+  s_1258edea7ad543::t_a8c81d86acbae8 1-4,17-92
+  s_1258edea7ad543::t_b1588e661768f1 5-16
+website/app/components/LaunchFilm.tsx
+  s_1258edea7ad543::t_a8c81d86acbae8 1-15,17,28-29,31-83
+  s_1258edea7ad543::t_f8688b3cb459fd 16,18-27,30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f43ecc307d466eefe0e4741283d24f7c79a6ce14",
+  "prompts": {},
+  "sessions": {
+    "s_1258edea7ad543": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2699d-2827-72d3-b76f-a4a7faed73b9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a8c81d86acbae8": 27,
+    "t_b1588e661768f1": 27,
+    "t_f8688b3cb459fd": 27
+  }
+}
