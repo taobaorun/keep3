@@ -44,6 +44,14 @@ test("server-renders the Keep3 product site", async () => {
   assert.match(html, /alt="Keep3 展开媒体界面，显示李健八月照相馆的封面、进度和播放控制"/);
   assert.match(html, /本地优先/);
   assert.match(html, /href="#download"/);
+  assert.match(html, /观看发布片/);
+  assert.match(html, /href="\/launch\/Keep3-1080p\.mp4"/);
+  const player = html.match(/<video\b[^>]*src="\/launch\/Keep3-1080p\.mp4"[^>]*>/)?.[0];
+  assert.ok(player);
+  assert.match(player, /preload="none"/);
+  assert.match(player, /\bcontrols\b/);
+  assert.match(player, /\bplaysinline\b/i);
+  assert.doesNotMatch(player, /\b(autoplay|muted|loop)\b/i);
   assert.match(html, /href="#support"/);
   assert.match(html, /直接下载 DMG/);
   assert.match(html, /Homebrew 安装/);

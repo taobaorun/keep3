@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-img-element -- vinext serves these local assets directly. */
+import { LaunchFilm } from "./components/LaunchFilm";
 import { ProductDemo } from "./components/ProductDemo";
 import { ProductDownload } from "./components/ProductDownload";
 import { ProductGallery } from "./components/ProductGallery";
@@ -48,9 +49,7 @@ export default function Home() {
               <a className="primary-button" href="#download">
                 下载 Keep3 <span aria-hidden="true">↓</span>
               </a>
-              <a className="text-link" href="#capabilities">
-                看看它如何工作
-              </a>
+              <LaunchFilm />
               <span className="platform-note">免费 · 开源 · 本地优先</span>
             </div>
           </div>
