@@ -39,7 +39,8 @@ export default function Home() {
             <h1>
               把最重要的
               <span>三件事</span>
-              ，留在视线里。
+              ，<br />
+              留在视线里。
             </h1>
             <p className="hero-lede">
               Keep3 是一块安静的原生 Mac 顶部界面。它不管理你的任务，
@@ -49,36 +50,11 @@ export default function Home() {
               <a className="primary-button" href="#download">
                 下载 Keep3 <span aria-hidden="true">↓</span>
               </a>
-              <LaunchFilm />
               <span className="platform-note">免费 · 开源 · 本地优先</span>
             </div>
           </div>
 
-          <div className="hero-object" aria-label="Keep3 顶部重点界面示意">
-            <div className="app-icon-halo">
-              <img
-                className="hero-icon"
-                src={`${assetBasePath}/keep3-app-icon.png`}
-                width={320}
-                height={320}
-                alt="Keep3 应用图标"
-              />
-            </div>
-            <div className="desktop-preview">
-              <div className="desktop-menu">
-                <span>9:41</span>
-                <span>⌁ &nbsp; ◐ &nbsp; 100%</span>
-              </div>
-              <div className="window-ghost window-ghost-left" />
-              <div className="window-ghost window-ghost-right" />
-              <div className="notch-surface">
-                <span className="notch-cutout" aria-hidden="true" />
-                <span className="focus-dot" aria-hidden="true" />
-                <strong>完成 Keep3 产品页</strong>
-                <span className="surface-count">1 / 3</span>
-              </div>
-            </div>
-          </div>
+          <LaunchFilm />
         </section>
 
         <section className="manifesto" aria-labelledby="manifesto-title">

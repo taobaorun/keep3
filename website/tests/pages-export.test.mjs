@@ -13,10 +13,11 @@ test("exports the product site for the /keep3 GitHub Pages path", async () => {
   assert.match(html, /src="\/keep3\/product-gallery\/media-compact\.webp"/);
   assert.match(html, /src="\/keep3\/product-gallery\/media-expanded\.webp"/);
   assert.match(html, /href="#download"/);
-  assert.match(html, /href="\/keep3\/launch\/Keep3-1080p\.mp4"/);
+  assert.match(html, /class="launch-film-play"/);
+  assert.doesNotMatch(html, /<dialog\b|href="\/keep3\/launch\/Keep3-1080p\.mp4"/);
   assert.match(html, /<video\b[^>]*src="\/keep3\/launch\/Keep3-1080p\.mp4"/);
-  assert.match(html, /poster="\/keep3\/launch\/cover\.webp"/);
-  for (const name of ["Keep3-1080p.mp4", "cover.webp"]) {
+  assert.match(html, /poster="\/keep3\/launch\/cards\.webp"/);
+  for (const name of ["Keep3-1080p.mp4", "cards.webp"]) {
     const exported = await readFile(new URL(`../out/launch/${name}`, import.meta.url));
     const source = await readFile(new URL(`../public/launch/${name}`, import.meta.url));
     assert.ok(source.length > 0 && exported.equals(source), name);
