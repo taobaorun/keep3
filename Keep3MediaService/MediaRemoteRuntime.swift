@@ -1,0 +1,649 @@
+import Darwin
+import Foundation
+
+// Own the library for exactly as long as the resolved function pointers are in use.
+private final class MediaRemoteFramework {
+  private static let frameworkPath =
+    "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote"
+
+  private let handle: UnsafeMutableRawPointer
+
+  init?() {
+    guard let handle = dlopen(Self.frameworkPath, RTLD_LAZY | RTLD_LOCAL) else { return nil }
+    self.handle = handle
+  }
+
+  deinit { dlclose(handle) }
+
+  func lookup(_ name: String) -> UnsafeMutableRawPointer? {
+    dlsym(handle, name)
+  }
+
+  private enum LoadError: Error {
+    case missing(MediaRemoteSymbolResolver.Required)
+  }
+
+  func required<Function>(_ symbol: MediaRemoteSymbolResolver.Required) throws -> Function {
+    guard let function: Function = optional(symbol.rawValue) else {
+      throw LoadError.missing(symbol)
+    }
+    return function
+  }
+
+  func optional<Function>(_ name: String) -> Function? {
+    guard let pointer = lookup(name) else { return nil }
+    return unsafeBitCast(pointer, to: Function.self)
+  }
+}
+
+final class MediaRemoteRuntime {
+  private typealias CreateClientFunction =
+    @convention(c) (Int32, CFString) -> Unmanaged<AnyObject>?
+  private typealias SendCommandFunction =
+    @convention(c) (Int32, UnsafeRawPointer?) -> UInt8
+  private typealias ClientCommandCompletion =
+    @convention(block) (UInt8) -> Void
+  private typealias SendCommandToClientFunction =
+    @convention(c) (
+      Int32,
+      AnyObject?,
+      AnyObject,
+      AnyObject,
+      AnyObject?,
+      DispatchQueue,
+      ClientCommandCompletion
+    ) -> Void
+  private typealias SetElapsedTimeFunction =
+    @convention(c) (Double) -> Void
+  private typealias RegisterFunction =
+    @convention(c) (DispatchQueue) -> Void
+  private typealias UnregisterFunction =
+    @convention(c) () -> Void
+  private typealias InformationCompletion =
+    @convention(block) (CFDictionary?) -> Void
+  private typealias InformationFunction =
+    @convention(c) (DispatchQueue, InformationCompletion) -> Void
+  private typealias ClientCompletion =
+    @convention(block) (AnyObject?) -> Void
+  private typealias ClientsCompletion =
+    @convention(block) (NSArray?) -> Void
+  private typealias ClientFunction =
+    @convention(c) (DispatchQueue, ClientCompletion) -> Void
+  private typealias ClientsFunction =
+    @convention(c) (DispatchQueue, ClientsCompletion) -> Void
+  private typealias LocalOriginFunction =
+    @convention(c) () -> Unmanaged<AnyObject>?
+  private typealias InformationForClientFunction =
+    @convention(c) (
+      AnyObject,
+      AnyObject,
+      Int32,
+      DispatchQueue,
+      InformationCompletion
+    ) -> Void
+  private typealias PlayerCompletion =
+    @convention(block) (AnyObject?) -> Void
+  private typealias PlayerForClientFunction =
+    @convention(c) (
+      AnyObject,
+      AnyObject,
+      DispatchQueue,
+      PlayerCompletion
+    ) -> Void
+  private typealias PlayerPathCreateFunction =
+    @convention(c) (
+      AnyObject,
+      AnyObject,
+      AnyObject
+    ) -> Unmanaged<AnyObject>?
+  private typealias InformationForPlayerFunction =
+    @convention(c) (
+      AnyObject,
+      UInt8,
+      DispatchQueue,
+      InformationCompletion
+    ) -> Void
+  private typealias CommandsCompletion =
+    @convention(block) (NSArray?) -> Void
+  private typealias CommandsForClientFunction =
+    @convention(c) (
+      AnyObject,
+      AnyObject,
+      DispatchQueue,
+      CommandsCompletion
+    ) -> Void
+  private typealias CommandsForPlayerFunction =
+    @convention(c) (
+      AnyObject,
+      DispatchQueue,
+      CommandsCompletion
+    ) -> Void
+  private typealias CreatePlaybackQueueRequestFunction =
+    @convention(c) () -> Unmanaged<AnyObject>?
+  private typealias SetPlaybackQueueRequestFlagFunction =
+    @convention(c) (AnyObject, UInt8) -> Void
+  private typealias PlaybackQueueCompletion =
+    @convention(block) (AnyObject?, CFError?) -> Void
+  private typealias RequestPlaybackQueueFunction =
+    @convention(c) (
+      AnyObject,
+      AnyObject,
+      DispatchQueue,
+      PlaybackQueueCompletion
+    ) -> Void
+  private typealias ContentItemAtOffsetFunction =
+    @convention(c) (AnyObject, Int) -> Unmanaged<AnyObject>?
+  private typealias ContentItemArtworkDataFunction =
+    @convention(c) (AnyObject) -> Unmanaged<CFData>?
+  private typealias ContentItemArtworkMIMETypeFunction =
+    @convention(c) (AnyObject) -> Unmanaged<CFString>?
+  private typealias ClientIdentifierFunction =
+    @convention(c) (UnsafeRawPointer?) -> Unmanaged<CFString>?
+  private typealias PlayingCompletion = @convention(block) (UInt8) -> Void
+  private typealias PlayingFunction =
+    @convention(c) (DispatchQueue, PlayingCompletion) -> Void
+  private typealias PIDCompletion = @convention(block) (Int32) -> Void
+  private typealias PIDFunction =
+    @convention(c) (DispatchQueue, PIDCompletion) -> Void
+
+  private let framework: MediaRemoteFramework
+  private let createClientFunction: CreateClientFunction
+  private let sendCommandFunction: SendCommandFunction
+  private let sendCommandToClientFunction: SendCommandToClientFunction
+  private let registerFunction: RegisterFunction
+  private let unregisterFunction: UnregisterFunction
+  private let informationFunction: InformationFunction
+  private let clientFunction: ClientFunction
+  private let clientsFunction: ClientsFunction
+  private let localOriginFunction: LocalOriginFunction
+  private let informationForClientFunction: InformationForClientFunction
+  private let playerForClientFunction: PlayerForClientFunction
+  private let playerPathCreateFunction: PlayerPathCreateFunction
+  private let informationForPlayerFunction: InformationForPlayerFunction
+  private let commandsForClientFunction: CommandsForClientFunction
+  private let commandsForPlayerFunction: CommandsForPlayerFunction
+  private let createPlaybackQueueRequestFunction: CreatePlaybackQueueRequestFunction
+  private let setPlaybackQueueRequestIncludeArtworkFunction: SetPlaybackQueueRequestFlagFunction
+  private let setPlaybackQueueRequestReturnAssetsFunction: SetPlaybackQueueRequestFlagFunction
+  private let requestPlaybackQueueFunction: RequestPlaybackQueueFunction
+  private let contentItemAtOffsetFunction: ContentItemAtOffsetFunction
+  private let contentItemArtworkDataFunction: ContentItemArtworkDataFunction
+  private let contentItemArtworkMIMETypeFunction: ContentItemArtworkMIMETypeFunction
+  private let clientBundleIdentifierFunction: ClientIdentifierFunction
+  private let clientParentBundleIdentifierFunction: ClientIdentifierFunction
+  private let playingFunction: PlayingFunction
+  private let pidFunction: PIDFunction
+  private let setElapsedTimeFunction: SetElapsedTimeFunction?
+  private let supportedCommands: SupportedCommandsRuntime
+
+  static func compatibilityReport() -> MediaCompatibilityReport {
+    guard let framework = MediaRemoteFramework() else {
+      return .init(
+        status: .unavailable,
+        missingMandatorySymbols: MediaRemoteSymbolResolver.mandatorySymbols,
+        missingOptionalSymbols: [],
+        optionalCapabilities: []
+      )
+    }
+    return MediaRemoteSymbolResolver.resolve(using: framework.lookup)
+  }
+
+  init?() {
+    guard let framework = MediaRemoteFramework() else { return nil }
+    self.framework = framework
+    do {
+      createClientFunction = try framework.required(.createClient)
+      sendCommandFunction = try framework.required(.sendCommand)
+      sendCommandToClientFunction = try framework.required(.sendCommandToClient)
+      registerFunction = try framework.required(.register)
+      unregisterFunction = try framework.required(.unregister)
+      informationFunction = try framework.required(.information)
+      clientFunction = try framework.required(.client)
+      clientsFunction = try framework.required(.clients)
+      localOriginFunction = try framework.required(.localOrigin)
+      informationForClientFunction = try framework.required(.informationForClient)
+      playerForClientFunction = try framework.required(.playerForClient)
+      playerPathCreateFunction = try framework.required(.playerPathCreate)
+      informationForPlayerFunction = try framework.required(.informationForPlayer)
+      commandsForClientFunction = try framework.required(.commandsForClient)
+      commandsForPlayerFunction = try framework.required(.commandsForPlayer)
+      createPlaybackQueueRequestFunction = try framework.required(.createPlaybackQueueRequest)
+      setPlaybackQueueRequestIncludeArtworkFunction = try framework.required(
+        .setPlaybackQueueRequestIncludeArtwork)
+      setPlaybackQueueRequestReturnAssetsFunction = try framework.required(
+        .setPlaybackQueueRequestReturnAssets)
+      requestPlaybackQueueFunction = try framework.required(.requestPlaybackQueue)
+      contentItemAtOffsetFunction = try framework.required(.contentItemAtOffset)
+      contentItemArtworkDataFunction = try framework.required(.contentItemArtworkData)
+      contentItemArtworkMIMETypeFunction = try framework.required(.contentItemArtworkMIMEType)
+      clientBundleIdentifierFunction = try framework.required(.clientBundleIdentifier)
+      clientParentBundleIdentifierFunction = try framework.required(.clientParentBundleIdentifier)
+      playingFunction = try framework.required(.playing)
+      pidFunction = try framework.required(.pid)
+      supportedCommands = try SupportedCommandsRuntime(framework: framework)
+    } catch {
+      return nil
+    }
+    setElapsedTimeFunction = framework.optional(MediaRemoteSymbolResolver.elapsedTimeSymbol)
+  }
+
+  func registerNotifications(on queue: DispatchQueue) {
+    registerFunction(queue)
+  }
+
+  func unregisterNotifications() {
+    unregisterFunction()
+  }
+
+  func createClient(
+    processIdentifier: Int32,
+    bundleIdentifier: String
+  ) -> AnyObject? {
+    createClientFunction(
+      processIdentifier,
+      bundleIdentifier as CFString
+    )?.takeRetainedValue()
+  }
+
+  func getNowPlayingInfo(
+    on queue: DispatchQueue,
+    completion: @escaping (NSDictionary?) -> Void
+  ) {
+    let block: InformationCompletion = { information in
+      completion(information as NSDictionary?)
+    }
+    informationFunction(queue, block)
+  }
+
+  func getNowPlayingClient(
+    on queue: DispatchQueue,
+    completion: @escaping (AnyObject?) -> Void
+  ) {
+    let block: ClientCompletion = completion
+    clientFunction(queue, block)
+  }
+
+  func getNowPlayingClients(
+    on queue: DispatchQueue,
+    completion: @escaping ([AnyObject]) -> Void
+  ) {
+    let block: ClientsCompletion = { clients in
+      completion(clients as? [AnyObject] ?? [])
+    }
+    clientsFunction(queue, block)
+  }
+
+  func getNowPlayingInfo(
+    for client: AnyObject,
+    on queue: DispatchQueue,
+    completion: @escaping (NSDictionary?) -> Void
+  ) {
+    guard let origin = localOriginFunction()?.takeUnretainedValue() else {
+      completion(nil)
+      return
+    }
+    let block: InformationCompletion = { information in
+      completion(information as NSDictionary?)
+    }
+    informationForClientFunction(
+      client,
+      origin,
+      1,
+      queue,
+      block
+    )
+  }
+
+  func getNowPlayingInfoForResolvedPlayer(
+    for client: AnyObject,
+    on queue: DispatchQueue,
+    completion: @escaping (NSDictionary?) -> Void
+  ) {
+    guard let origin = localOriginFunction()?.takeUnretainedValue() else {
+      completion(nil)
+      return
+    }
+    let completion = UncheckedClosure(completion)
+    let block: PlayerCompletion = {
+      [playerPathCreateFunction, informationForPlayerFunction] player in
+      guard
+        let player,
+        let playerPath = playerPathCreateFunction(
+          origin,
+          client,
+          player
+        )?.takeRetainedValue()
+      else {
+        queue.async {
+          completion.call(nil)
+        }
+        return
+      }
+      let informationBlock: InformationCompletion = { information in
+        completion.call(information as NSDictionary?)
+      }
+      informationForPlayerFunction(
+        playerPath,
+        1,
+        queue,
+        informationBlock
+      )
+    }
+    playerForClientFunction(client, origin, queue, block)
+  }
+
+  func bundleIdentifier(for client: AnyObject) -> String? {
+    let pointer = Unmanaged.passUnretained(client).toOpaque()
+    let parentIdentifier =
+      clientParentBundleIdentifierFunction(pointer)?
+      .takeUnretainedValue() as String?
+    let clientIdentifier =
+      clientBundleIdentifierFunction(pointer)?
+      .takeUnretainedValue() as String?
+    return MediaSession.bounded(
+      parentIdentifier ?? clientIdentifier,
+      maximum: MediaSession.maximumBundleIdentifierBytes
+    )
+  }
+
+  func getIsPlaying(
+    on queue: DispatchQueue,
+    completion: @escaping (Bool) -> Void
+  ) {
+    let block: PlayingCompletion = { value in
+      completion(value != 0)
+    }
+    playingFunction(queue, block)
+  }
+
+  func getApplicationPID(
+    on queue: DispatchQueue,
+    completion: @escaping (Int32) -> Void
+  ) {
+    let block: PIDCompletion = completion
+    pidFunction(queue, block)
+  }
+
+  func getSupportedCapabilities(
+    on queue: DispatchQueue,
+    completion: @escaping (Set<MediaCapability>) -> Void
+  ) {
+    let independentTransports: Set<MediaCapability> =
+      setElapsedTimeFunction == nil ? [] : [.seek]
+    supportedCommands.getCapabilities(on: queue) { capabilities in
+      completion(capabilities.union(independentTransports))
+    }
+  }
+
+  func getSupportedCapabilities(
+    for client: AnyObject,
+    on queue: DispatchQueue,
+    completion: @escaping (Set<MediaCapability>) -> Void
+  ) {
+    guard let origin = localOriginFunction()?.takeUnretainedValue() else {
+      completion([])
+      return
+    }
+    let completion = UncheckedClosure(completion)
+    let block: CommandsCompletion = { [supportedCommands] commands in
+      let capabilities = supportedCommands.capabilities(from: commands)
+      queue.async {
+        completion.call(capabilities)
+      }
+    }
+    commandsForClientFunction(client, origin, queue, block)
+  }
+
+  func getSupportedCapabilitiesForResolvedPlayer(
+    for client: AnyObject,
+    on queue: DispatchQueue,
+    completion: @escaping (Set<MediaCapability>) -> Void
+  ) {
+    let completion = UncheckedClosure(completion)
+    resolvePlayerPath(for: client, on: queue) {
+      [commandsForPlayerFunction, supportedCommands] playerPath in
+      guard let playerPath else {
+        completion.call([])
+        return
+      }
+      let block: CommandsCompletion = { commands in
+        completion.call(supportedCommands.capabilities(from: commands))
+      }
+      commandsForPlayerFunction(playerPath, queue, block)
+    }
+  }
+
+  func getNowPlayingArtworkForResolvedPlayer(
+    for client: AnyObject,
+    on queue: DispatchQueue,
+    completion: @escaping (MediaArtworkPayload?) -> Void
+  ) {
+    let completion = UncheckedClosure(completion)
+    resolvePlayerPath(for: client, on: queue) {
+      [
+        createPlaybackQueueRequestFunction,
+        setPlaybackQueueRequestIncludeArtworkFunction,
+        setPlaybackQueueRequestReturnAssetsFunction,
+        requestPlaybackQueueFunction,
+        contentItemAtOffsetFunction,
+        contentItemArtworkDataFunction,
+        contentItemArtworkMIMETypeFunction,
+      ] playerPath in
+      guard
+        let playerPath,
+        let request =
+          createPlaybackQueueRequestFunction()?.takeRetainedValue()
+      else {
+        completion.call(nil)
+        return
+      }
+      setPlaybackQueueRequestIncludeArtworkFunction(request, 1)
+      setPlaybackQueueRequestReturnAssetsFunction(request, 1)
+      let artworkRequestSelectors = [
+        NSSelectorFromString("setArtworkWidth:"),
+        NSSelectorFromString("setArtworkHeight:"),
+        NSSelectorFromString("setCachingPolicy:"),
+        NSSelectorFromString("setLegacyNowPlayingInfoRequest:"),
+      ]
+      if let requestObject = request as? NSObject,
+        artworkRequestSelectors.allSatisfy({
+          requestObject.responds(to: $0)
+        })
+      {
+        requestObject.setValue(
+          NSNumber(value: 512),
+          forKey: "artworkWidth"
+        )
+        requestObject.setValue(
+          NSNumber(value: 512),
+          forKey: "artworkHeight"
+        )
+        requestObject.setValue(
+          NSNumber(value: 2),
+          forKey: "cachingPolicy"
+        )
+        requestObject.setValue(
+          true,
+          forKey: "legacyNowPlayingInfoRequest"
+        )
+      }
+      let block: PlaybackQueueCompletion = { playbackQueue, _ in
+        guard
+          let playbackQueue,
+          let contentItem =
+            contentItemAtOffsetFunction(
+              playbackQueue,
+              0
+            )?.takeUnretainedValue(),
+          let data = contentItemArtworkDataFunction(contentItem)?.takeUnretainedValue() as Data?
+        else {
+          completion.call(nil)
+          return
+        }
+        completion.call(
+          .init(
+            data: data,
+            mimeType:
+              contentItemArtworkMIMETypeFunction(contentItem)?
+              .takeUnretainedValue() as String?
+          )
+        )
+      }
+      requestPlaybackQueueFunction(request, playerPath, queue, block)
+    }
+  }
+
+  func send(
+    command: MediaRemoteCommandName,
+    value: NSNumber?,
+    to client: AnyObject?,
+    on queue: DispatchQueue,
+    completion: @escaping (Bool) -> Void
+  ) {
+    guard let client else {
+      completion(sendGlobal(command: command, value: value))
+      return
+    }
+    guard command != .seek,
+      let origin = localOriginFunction()?.takeUnretainedValue()
+    else {
+      completion(false)
+      return
+    }
+    let block: ClientCommandCompletion = { status in
+      completion(MediaRemoteClientCommandStatus.isAccepted(status))
+    }
+    sendCommandToClientFunction(
+      command.commandValue,
+      nil,
+      origin,
+      client,
+      nil,
+      queue,
+      block
+    )
+  }
+
+  private func sendGlobal(
+    command: MediaRemoteCommandName,
+    value: NSNumber?
+  ) -> Bool {
+    switch command {
+    case .seek:
+      guard let value, let setElapsedTimeFunction,
+        value.doubleValue.isFinite, value.doubleValue >= 0
+      else {
+        return false
+      }
+      setElapsedTimeFunction(value.doubleValue)
+      return true
+    default:
+      return sendCommandFunction(command.commandValue, nil) != 0
+    }
+  }
+
+  private func resolvePlayerPath(
+    for client: AnyObject,
+    on queue: DispatchQueue,
+    completion: @escaping (AnyObject?) -> Void
+  ) {
+    guard let origin = localOriginFunction()?.takeUnretainedValue() else {
+      completion(nil)
+      return
+    }
+    let completion = UncheckedClosure(completion)
+    let block: PlayerCompletion = { [playerPathCreateFunction] player in
+      let playerPath = player.flatMap {
+        playerPathCreateFunction(
+          origin,
+          client,
+          $0
+        )?.takeRetainedValue()
+      }
+      completion.call(playerPath)
+    }
+    playerForClientFunction(client, origin, queue, block)
+  }
+
+}
+
+private final class SupportedCommandsRuntime {
+  private typealias CommandsCompletion =
+    @convention(block) (NSArray?) -> Void
+  private typealias CopySupportedCommandsFunction =
+    @convention(c) (DispatchQueue, CommandsCompletion) -> Void
+  private typealias CommandInfoGetCommandFunction =
+    @convention(c) (UnsafeRawPointer) -> Int32
+  private typealias CommandInfoGetEnabledFunction =
+    @convention(c) (UnsafeRawPointer) -> UInt8
+
+  private let copySupportedCommands: CopySupportedCommandsFunction
+  private let getCommand: CommandInfoGetCommandFunction
+  private let getEnabled: CommandInfoGetEnabledFunction
+
+  init(framework: MediaRemoteFramework) throws {
+    copySupportedCommands = try framework.required(.copySupportedCommands)
+    getCommand = try framework.required(.getCommand)
+    getEnabled = try framework.required(.getEnabled)
+  }
+
+  func getCapabilities(
+    on queue: DispatchQueue,
+    completion: @escaping (Set<MediaCapability>) -> Void
+  ) {
+    let getCommand = getCommand
+    let getEnabled = getEnabled
+    let completion = UncheckedClosure(completion)
+    let block: CommandsCompletion = { commands in
+      let capabilities = Self.capabilities(
+        from: commands,
+        getCommand: getCommand,
+        getEnabled: getEnabled
+      )
+      queue.async {
+        completion.call(capabilities)
+      }
+    }
+    copySupportedCommands(queue, block)
+  }
+
+  func capabilities(from commands: NSArray?) -> Set<MediaCapability> {
+    Self.capabilities(
+      from: commands,
+      getCommand: getCommand,
+      getEnabled: getEnabled
+    )
+  }
+
+  private static func capabilities(
+    from commands: NSArray?,
+    getCommand: CommandInfoGetCommandFunction,
+    getEnabled: CommandInfoGetEnabledFunction
+  ) -> Set<MediaCapability> {
+    let enabledCommands =
+      (commands as? [AnyObject] ?? []).compactMap { commandInfo -> Int32? in
+        let pointer = Unmanaged.passUnretained(commandInfo).toOpaque()
+        guard getEnabled(pointer) != 0 else {
+          return nil
+        }
+        return getCommand(pointer)
+      }
+    return MediaRemoteCapabilityPolicy.capabilities(
+      forEnabledCommands: enabledCommands,
+      independentTransports: []
+    )
+  }
+
+}
+
+private final class UncheckedClosure<Input>: @unchecked Sendable {
+  private let body: (Input) -> Void
+
+  init(_ body: @escaping (Input) -> Void) {
+    self.body = body
+  }
+
+  func call(_ input: Input) {
+    body(input)
+  }
+}

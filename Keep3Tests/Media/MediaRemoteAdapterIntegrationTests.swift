@@ -7,14 +7,14 @@ final class MediaRemoteAdapterIntegrationTests: XCTestCase {
   func testEmbeddedAlcoveStyleHelperStartsAndStopsCleanly() async {
     let adapter = MediaRemoteAdapter()
 
-    let report = await adapter.start()
-    await adapter.stop()
-
-    XCTAssertEqual(
-      report.status,
-      .available,
-      "Missing mandatory symbols: \(report.missingMandatorySymbols)"
-    )
+    for _ in 0..<2 {
+      let report = await adapter.start()
+      await adapter.stop()
+      XCTAssertEqual(
+        report.status, .available,
+        "Missing mandatory symbols: \(report.missingMandatorySymbols)"
+      )
+    }
   }
 
   @MainActor

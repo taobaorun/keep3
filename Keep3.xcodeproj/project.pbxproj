@@ -53,18 +53,22 @@
 		100000000000000000000035 /* LaunchAtLoginService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000037 /* LaunchAtLoginService.swift */; };
 		100000000000000000000036 /* Keep3UITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000039 /* Keep3UITests.swift */; };
 		100000000000000000000047 /* MediaRemoteSymbolsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000049 /* MediaRemoteSymbolsTests.swift */; };
+		1000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift */; };
 		100000000000000000000048 /* MediaSessionNormalizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000050 /* MediaSessionNormalizationTests.swift */; };
 		100000000000000000000049 /* MediaSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000051 /* MediaSession.swift */; };
 		100000000000000000000050 /* MediaCompatibilityReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000052 /* MediaCompatibilityReport.swift */; };
 		100000000000000000000051 /* MediaRemoteSymbols.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000053 /* MediaRemoteSymbols.swift */; };
+		1000000000000000000000D6 /* MediaRemoteSnapshotEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D6 /* MediaRemoteSnapshotEncoder.swift */; };
 		100000000000000000000052 /* MediaSessionProviding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000054 /* MediaSessionProviding.swift */; };
 		100000000000000000000053 /* MediaRemoteAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000055 /* MediaRemoteAdapter.swift */; };
 		100000000000000000000054 /* MediaRemoteServiceProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000056 /* MediaRemoteServiceProtocol.swift */; };
 		100000000000000000000055 /* MediaSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000051 /* MediaSession.swift */; };
 		100000000000000000000056 /* MediaCompatibilityReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000052 /* MediaCompatibilityReport.swift */; };
 		100000000000000000000057 /* MediaRemoteSymbols.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000053 /* MediaRemoteSymbols.swift */; };
+		1000000000000000000000D7 /* MediaRemoteSnapshotEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D6 /* MediaRemoteSnapshotEncoder.swift */; };
 		100000000000000000000058 /* MediaRemoteServiceProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000056 /* MediaRemoteServiceProtocol.swift */; };
 		100000000000000000000059 /* MediaRemoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000057 /* MediaRemoteService.swift */; };
+		1000000000000000000000D5 /* MediaRemoteRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D5 /* MediaRemoteRuntime.swift */; };
 		100000000000000000000060 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000058 /* main.swift */; };
 		100000000000000000000061 /* Keep3MediaService.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = 200000000000000000000059 /* Keep3MediaService.xpc */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		100000000000000000000062 /* MediaSourcePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000066 /* MediaSourcePolicyTests.swift */; };
@@ -220,14 +224,17 @@
 		200000000000000000000047 /* FocusSurfaceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSurfaceSettingsView.swift; sourceTree = "<group>"; };
 		200000000000000000000048 /* SurfacePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfacePreview.swift; sourceTree = "<group>"; };
 		200000000000000000000049 /* MediaRemoteSymbolsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteSymbolsTests.swift; sourceTree = "<group>"; };
+		2000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteSnapshotEncoderTests.swift; sourceTree = "<group>"; };
 		200000000000000000000050 /* MediaSessionNormalizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSessionNormalizationTests.swift; sourceTree = "<group>"; };
 		200000000000000000000051 /* MediaSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSession.swift; sourceTree = "<group>"; };
 		200000000000000000000052 /* MediaCompatibilityReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCompatibilityReport.swift; sourceTree = "<group>"; };
 		200000000000000000000053 /* MediaRemoteSymbols.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteSymbols.swift; sourceTree = "<group>"; };
+		2000000000000000000000D6 /* MediaRemoteSnapshotEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteSnapshotEncoder.swift; sourceTree = "<group>"; };
 		200000000000000000000054 /* MediaSessionProviding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSessionProviding.swift; sourceTree = "<group>"; };
 		200000000000000000000055 /* MediaRemoteAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteAdapter.swift; sourceTree = "<group>"; };
 		200000000000000000000056 /* MediaRemoteServiceProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteServiceProtocol.swift; sourceTree = "<group>"; };
 		200000000000000000000057 /* MediaRemoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteService.swift; sourceTree = "<group>"; };
+		2000000000000000000000D5 /* MediaRemoteRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteRuntime.swift; sourceTree = "<group>"; };
 		200000000000000000000058 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		200000000000000000000059 /* Keep3MediaService.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = Keep3MediaService.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		200000000000000000000060 /* MediaSourcePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSourcePolicy.swift; sourceTree = "<group>"; };
@@ -348,6 +355,7 @@
 				200000000000000000000051 /* MediaSession.swift */,
 				200000000000000000000052 /* MediaCompatibilityReport.swift */,
 				200000000000000000000053 /* MediaRemoteSymbols.swift */,
+				2000000000000000000000D6 /* MediaRemoteSnapshotEncoder.swift */,
 				200000000000000000000054 /* MediaSessionProviding.swift */,
 				200000000000000000000055 /* MediaRemoteAdapter.swift */,
 				200000000000000000000056 /* MediaRemoteServiceProtocol.swift */,
@@ -369,6 +377,7 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000057 /* MediaRemoteService.swift */,
+				2000000000000000000000D5 /* MediaRemoteRuntime.swift */,
 				200000000000000000000058 /* main.swift */,
 			);
 			path = Keep3MediaService;
@@ -406,6 +415,7 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000049 /* MediaRemoteSymbolsTests.swift */,
+				2000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift */,
 				200000000000000000000050 /* MediaSessionNormalizationTests.swift */,
 				200000000000000000000066 /* MediaSourcePolicyTests.swift */,
 				200000000000000000000068 /* MediaSessionCoordinatorTests.swift */,
@@ -867,6 +877,7 @@
 				100000000000000000000049 /* MediaSession.swift in Sources */,
 				100000000000000000000050 /* MediaCompatibilityReport.swift in Sources */,
 				100000000000000000000051 /* MediaRemoteSymbols.swift in Sources */,
+				1000000000000000000000D6 /* MediaRemoteSnapshotEncoder.swift in Sources */,
 				100000000000000000000052 /* MediaSessionProviding.swift in Sources */,
 				100000000000000000000053 /* MediaRemoteAdapter.swift in Sources */,
 				100000000000000000000054 /* MediaRemoteServiceProtocol.swift in Sources */,
@@ -921,6 +932,7 @@
 				100000000000000000000041 /* SurfaceModeCoordinatorTests.swift in Sources */,
 				100000000000000000000043 /* SignatureSurfaceTransitionTests.swift in Sources */,
 				100000000000000000000047 /* MediaRemoteSymbolsTests.swift in Sources */,
+				1000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift in Sources */,
 				100000000000000000000048 /* MediaSessionNormalizationTests.swift in Sources */,
 				100000000000000000000062 /* MediaSourcePolicyTests.swift in Sources */,
 				100000000000000000000063 /* MediaPreferencesTests.swift in Sources */,
@@ -956,8 +968,10 @@
 				100000000000000000000055 /* MediaSession.swift in Sources */,
 				100000000000000000000056 /* MediaCompatibilityReport.swift in Sources */,
 				100000000000000000000057 /* MediaRemoteSymbols.swift in Sources */,
+				1000000000000000000000D7 /* MediaRemoteSnapshotEncoder.swift in Sources */,
 				100000000000000000000058 /* MediaRemoteServiceProtocol.swift in Sources */,
 				100000000000000000000059 /* MediaRemoteService.swift in Sources */,
+				1000000000000000000000D5 /* MediaRemoteRuntime.swift in Sources */,
 				100000000000000000000060 /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

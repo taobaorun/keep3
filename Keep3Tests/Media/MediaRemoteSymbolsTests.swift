@@ -44,6 +44,33 @@ final class MediaRemoteSymbolsTests: XCTestCase {
     )
   }
 
+  func testSystemClientMissingFromDiscoveryIsFirstAndPreviousClientIsSecond() {
+    let system = NSObject()
+    let previous = NSObject()
+    let other = NSObject()
+    let ordered = MediaRemoteClientSelectionPolicy.orderedClients(
+      [other, previous], systemSelected: system, previouslySelected: previous
+    )
+    XCTAssertEqual(
+      ordered.map(ObjectIdentifier.init), [system, previous, other].map(ObjectIdentifier.init))
+
+    let same = MediaRemoteClientSelectionPolicy.orderedClients(
+      [other, previous], systemSelected: previous, previouslySelected: previous
+    )
+    XCTAssertEqual(same.map(ObjectIdentifier.init), [previous, other].map(ObjectIdentifier.init))
+  }
+
+  func testProbeLooksUpEachSymbolOnceAndKeepsPartialOptionalSupport() {
+    var checked: Set<String> = []
+    let report = MediaRemoteSymbolResolver.resolve { name in
+      XCTAssertTrue(checked.insert(name).inserted, name)
+      return name == "MRMediaRemoteSetShuffleMode" ? nil : UnsafeMutableRawPointer(bitPattern: 1)
+    }
+    XCTAssertEqual(report.status, .available)
+    XCTAssertEqual(report.missingOptionalSymbols, ["MRMediaRemoteSetShuffleMode"])
+    XCTAssertEqual(report.optionalCapabilities, [.seek, .repeatMode])
+  }
+
   func testInactiveClientSelectionPrefersSystemThenPreviousThenDiscoveryOrder() {
     XCTAssertEqual(
       MediaRemoteClientSelectionPolicy.orderedIndices(
