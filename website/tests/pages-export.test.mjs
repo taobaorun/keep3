@@ -13,6 +13,14 @@ test("exports the product site for the /keep3 GitHub Pages path", async () => {
   assert.match(html, /src="\/keep3\/product-gallery\/media-compact\.webp"/);
   assert.match(html, /src="\/keep3\/product-gallery\/media-expanded\.webp"/);
   assert.match(html, /href="#download"/);
+  assert.match(html, /href="\/keep3\/launch\/Keep3-1080p\.mp4"/);
+  assert.match(html, /<video\b[^>]*src="\/keep3\/launch\/Keep3-1080p\.mp4"/);
+  assert.match(html, /poster="\/keep3\/launch\/cover\.webp"/);
+  for (const name of ["Keep3-1080p.mp4", "cover.webp"]) {
+    const exported = await readFile(new URL(`../out/launch/${name}`, import.meta.url));
+    const source = await readFile(new URL(`../public/launch/${name}`, import.meta.url));
+    assert.ok(source.length > 0 && exported.equals(source), name);
+  }
   assert.match(html, /href="#support"/);
   assert.match(html, /https:\/\/github\.com\/taobaorun\/keep3\/releases/);
   assert.match(html, /href="#first-launch-guide"/);
