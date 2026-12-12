@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "signed": {
+    "repository": "taobaorun/keep3",
+    "canonicalOrigin": "https://taobaorun.github.io",
+    "sequence": 8,
+    "version": "1.0.6",
+    "build": 8,
+    "tag": "v1.0.6",
+    "trustState": "unsigned",
+    "publishedAt": "2026-12-12T15:56:03Z",
+    "keyId": "keep3-release-metadata-production",
+    "artifact": {
+      "fileName": "Keep3-1.0.6.dmg",
+      "url": "https://github.com/taobaorun/keep3/releases/download/v1.0.6/Keep3-1.0.6.dmg",
+      "sha256": "a77cd1d02cd373102ec89bb47d54d83a45ffe5662e81610e808bafff28092801",
+      "size": 5899886,
+      "sparkleEdSignature": "uU+tjRhP3E+NAz1n4PS07EmBNvVrWOWw0YVTIUOEWLXLsipggngEh7xjJuRNwD7rdyfVsqLU26d3ZfMxKoJiBQ=="
+    },
+    "source": {
+      "tagUrl": "https://github.com/taobaorun/keep3/tree/v1.0.6",
+      "archiveUrl": "https://github.com/taobaorun/keep3/archive/refs/tags/v1.0.6.tar.gz",
+      "commit": "fc04f631f1eec043c65641211b4e4727c1ac60be"
+    },
+    "channels": {
+      "manifestUrl": "https://taobaorun.github.io/keep3/release-channel/releases/v1.0.6/manifest.json",
+      "appcastUrl": "https://taobaorun.github.io/keep3/release-channel/appcast.xml",
+      "homebrewTap": "taobaorun/keep3",
+      "homebrewCaskPath": "Casks/keep3.rb"
+    },
+    "provenance": {
+      "builtAt": "2026-12-12T15:56:03Z",
+      "gitCommit": "fc04f631f1eec043c65641211b4e4727c1ac60be",
+      "xcodeVersion": "Xcode 16.4 Build version 16F6 ",
+      "sdkVersion": "15.5",
+      "macOSVersion": "15.8.3",
+      "candidateDigest": "a77cd1d02cd373102ec89bb47d54d83a45ffe5662e81610e808bafff28092801"
+    }
+  },
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "keep3-release-metadata-production",
+    "value": "Kth0A56svUHC7IIIpqJxitNjReyHQa2gbc2Zz+0QujjHJxmp4WkTGGB6aJ988Tc6/sEgTwuEhJvTSwKn+zA+Cw=="
+  }
+}
