@@ -1,0 +1,34 @@
+Keep3MediaService/MediaRemoteService.swift
+  s_1258edea7ad543::t_b548fa612c4518 23,28-41,67,75-76,90-91,110-111,124,142-145,150-154,159,162,170-172,178,254,282,290-303,306-309,312-317,328,330,332-334,351-364,367-368,370-374,379,381,387,391,407,409-410,423,425-429,431,433-434,436-438,442-457,460-463,465,469-475,484,489-491,497,502-504,507,511,513-514,533
+  s_1258edea7ad543::t_be56c0812f7b8b 534,541-545
+Keep3MediaService/MediaRemoteRuntime.swift
+  s_1258edea7ad543::t_b548fa612c4518 1-649
+Keep3.xcodeproj/project.pbxproj
+  s_1258edea7ad543::t_b548fa612c4518 56,61,68,71,227,232,237,358,380,418,880,935,971,974
+Keep3/Media/MediaRemoteSnapshotEncoder.swift
+  s_1258edea7ad543::t_b548fa612c4518 1-162
+Keep3/Media/MediaRemoteSymbols.swift
+  s_1258edea7ad543::t_0a82240a8e14db 4-38,41,58-65,77-94,104,106-115
+Keep3Tests/Media/MediaRemoteAdapterIntegrationTests.swift
+  s_1258edea7ad543::t_f4a2b738686b2b 10-17
+Keep3Tests/Media/MediaRemoteSnapshotEncoderTests.swift
+  s_1258edea7ad543::t_71278a3636d083 1-165
+Keep3Tests/Media/MediaRemoteSymbolsTests.swift
+  s_1258edea7ad543::t_bd96031f2febb0 47-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e9bca0a2eb1cb2a270fbead7d383d5294c6c1743",
+  "prompts": {},
+  "sessions": {
+    "s_1258edea7ad543": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2699d-2827-72d3-b76f-a4a7faed73b9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}
