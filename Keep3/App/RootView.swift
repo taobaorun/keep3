@@ -13,54 +13,51 @@ enum InteractionMotion {
   }
 }
 
-enum MainWindowDestination: Hashable {
-  case editor
-  case history
-  case settings
-}
-
-@MainActor
-final class MainWindowDestinationState: ObservableObject {
-  @Published var destination: MainWindowDestination = .editor
+extension EnvironmentValues {
+  @Entry var reduceCardMotion = false
 }
 
 struct RootView: View {
-  @ObservedObject var model: AppModel
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  let model: AppModel
   @ObservedObject var preferences: AppPreferences
-  @ObservedObject var mediaPreferences: MediaPreferences
-  @ObservedObject var calendarPreferences: CalendarPreferences
-  @ObservedObject var calendarCoordinator: CalendarSessionCoordinator
-  @ObservedObject var launchAtLoginController: LaunchAtLoginController
-  @ObservedObject var updateController: SparkleUpdateController
-  @ObservedObject var destinationState: MainWindowDestinationState
+  let onHistory: () -> Void
+  let onSettings: () -> Void
 
   var body: some View {
-    TabView(selection: $destinationState.destination) {
-      EditorView(model: model)
-        .tabItem {
-          Label("重点", systemImage: "scope")
-        }
-        .tag(MainWindowDestination.editor)
-
-      HistoryView(model: model)
-        .tabItem {
-          Label("历史", systemImage: "archivebox")
-        }
-        .tag(MainWindowDestination.history)
-
-      SettingsView(
-        preferences: preferences,
-        mediaPreferences: mediaPreferences,
-        calendarPreferences: calendarPreferences,
-        calendarCoordinator: calendarCoordinator,
-        launchAtLoginController: launchAtLoginController,
-        updateController: updateController
-      )
-      .tabItem {
-        Label("设置", systemImage: "gearshape")
+    VStack(spacing: 0) {
+      HStack(spacing: 6) {
+        Image(nsImage: NSApplication.shared.applicationIconImage)
+          .resizable()
+          .frame(width: 25, height: 25)
+          .accessibilityLabel("Keep3")
+          .accessibilityIdentifier("editor.brandLogo")
+        Text("Keep3")
+          .font(.system(size: 16, weight: .semibold))
+          .accessibilityIdentifier("editor.brandName")
       }
-      .tag(MainWindowDestination.settings)
+      .frame(maxWidth: .infinity)
+      .overlay(alignment: .trailing) {
+        HStack(spacing: 8) {
+          Button("历史记录", systemImage: "clock.arrow.circlepath", action: onHistory)
+            .accessibilityIdentifier("editor.history")
+            .help("历史记录与导出")
+          Button("设置", systemImage: "gearshape", action: onSettings)
+            .accessibilityIdentifier("editor.settings")
+            .help("设置  ⌘,")
+        }
+        .font(.body)
+        .labelStyle(.iconOnly)
+        .buttonStyle(EditorButtonStyle(iconOnly: true))
+      }
+      .padding(.horizontal, 21)
+      .frame(height: 58)
+      EditorView(model: model)
     }
+    .environment(\.reduceCardMotion, systemReduceMotion || !preferences.isCardMotionEnabled)
+    .modifier(EditorCanvas())
+    .frame(minWidth: 720, minHeight: 520)
+    .ignoresSafeArea()
     .tint(Color("AccentColor"))
   }
 }

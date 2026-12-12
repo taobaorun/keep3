@@ -18,6 +18,18 @@ final class AppPreferencesTests: XCTestCase {
     XCTAssertEqual(preferences.itemSwitchEffect, .instant)
   }
 
+  func testCardMotionPersistsIndependentlyOfNotchPresentation() {
+    let (defaults, suiteName) = makeDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let preferences = AppPreferences(defaults: defaults)
+    XCTAssertTrue(preferences.isCardMotionEnabled)
+    preferences.onChange = { XCTFail("Card motion must not reset notch rotation") }
+    preferences.setCardMotionEnabled(false)
+    let reloaded = AppPreferences(defaults: defaults)
+    XCTAssertFalse(reloaded.isCardMotionEnabled)
+    XCTAssertEqual(reloaded.itemSwitchEffect, .instant)
+  }
+
   func testBehaviorValuesClampPersistAndEmitOneChangeEach() {
     let (defaults, suiteName) = makeDefaults()
     defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -142,7 +154,6 @@ final class AppPreferencesTests: XCTestCase {
         .focusSurface,
         .rotation,
         .interaction,
-        .accessibility,
         .media,
         .calendar,
       ]

@@ -6,7 +6,7 @@ final class Keep3UITests: XCTestCase {
   private var testDirectoryURL: URL!
   private var defaultsSuiteName: String!
 
-  func testEditorSidebarShowsLogoAndBrandNameAtMinimumWindowSize()
+  func testCardEditorShowsLogoAndBrandNameAtMinimumWindowSize()
     throws
   {
     try launchIsolatedApp()
@@ -24,13 +24,11 @@ final class Keep3UITests: XCTestCase {
     XCTAssertEqual(brandLogo.label, "Keep3")
     let brandName = app.staticTexts["editor.brandName"]
     XCTAssertTrue(brandName.exists)
-    XCTAssertEqual(brandName.label, "Keep3")
+    XCTAssertEqual(valueDescription(of: brandName), "Keep3")
     XCTAssertTrue(app.staticTexts["把重要的事留在视线里"].exists)
-    let focusTab = app.radioButtons["重点"]
-    XCTAssertTrue(focusTab.exists)
-    XCTAssertEqual(valueDescription(of: focusTab), "1")
-    XCTAssertTrue(app.radioButtons["历史"].exists)
-    XCTAssertTrue(app.radioButtons["设置"].exists)
+    XCTAssertTrue(app.buttons["editor.history"].exists)
+    XCTAssertTrue(app.buttons["editor.settings"].exists)
+    XCTAssertFalse(app.radioButtons["设置"].exists)
     XCTAssertEqual(brandLogo.frame.width, brandLogo.frame.height, accuracy: 1)
     XCTAssertGreaterThan(brandName.frame.minX, brandLogo.frame.maxX)
     XCTAssertEqual(brandName.frame.midY, brandLogo.frame.midY, accuracy: 1)
@@ -39,7 +37,7 @@ final class Keep3UITests: XCTestCase {
     XCTAssertTrue(editorWindow.frame.contains(brandLogo.frame))
   }
 
-  func testSettingsCommandRoutesToTheMainWindow() throws {
+  func testSettingsCommandShowsAnIndependentConfigurationWindow() throws {
     try launchIsolatedApp()
     defer { cleanUpIsolatedApp() }
 
@@ -51,29 +49,38 @@ final class Keep3UITests: XCTestCase {
       app.debugDescription
     )
     XCTAssertEqual(app.windows.matching(identifier: "Keep3").count, 1)
-    XCTAssertFalse(app.windows["Keep3 Settings"].exists)
+    let settings = app.windows["Keep3 设置"]
+    XCTAssertTrue(settings.exists)
+    XCTAssertFalse(settings.textFields["editor.newItemTitle"].exists)
+    XCTAssertTrue(app.windows["Keep3"].buttons["editor.settings"].exists)
   }
 
-  func testMainTabControlDoesNotMoveWhenSettingsIsSelected() throws {
+  func testSettingsAndHistoryLeaveTheExpandedCardIntact() throws {
     try launchIsolatedApp()
     defer { cleanUpIsolatedApp() }
+    addItem("Alpha")
+    addItem("Beta")
+    openSettings()
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["editor.history"].waitForExistence(timeout: 2))
+    app.buttons["editor.history"].click()
+    XCTAssertTrue(app.windows["Keep3 历史记录"].waitForExistence(timeout: 2))
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertEqual(app.textFields["editor.title"].value as? String, "Beta")
+    XCTAssertTrue(app.buttons["editor.item.1"].label.contains("当前重点"))
+  }
 
-    let focusTab = app.radioButtons["重点"]
-    let historyTab = app.radioButtons["历史"]
-    let settingsTab = app.radioButtons["设置"]
-    XCTAssertTrue(focusTab.waitForExistence(timeout: 2))
-    let initialFrames = [focusTab.frame, historyTab.frame, settingsTab.frame]
-
-    settingsTab.click()
-
-    XCTAssertTrue(
-      app.descendants(matching: .any)["settings.category.general"]
-        .waitForExistence(timeout: 2)
-    )
-    for (tab, initialFrame) in zip([focusTab, historyTab, settingsTab], initialFrames) {
-      XCTAssertEqual(tab.frame.minX, initialFrame.minX, accuracy: 1)
-      XCTAssertEqual(tab.frame.minY, initialFrame.minY, accuracy: 1)
-    }
+  func testFoldingAndReopeningDoesNotRedesignateFocus() throws {
+    try launchIsolatedApp()
+    defer { cleanUpIsolatedApp() }
+    addItem("Alpha")
+    addItem("Beta")
+    app.buttons["editor.toggle.2"].click()
+    XCTAssertTrue(app.textFields["editor.title"].waitForNonExistence(timeout: 2))
+    app.buttons["editor.toggle.2"].click()
+    XCTAssertTrue(app.textFields["editor.title"].waitForExistence(timeout: 2))
+    XCTAssertEqual(app.textFields["editor.title"].value as? String, "Beta")
+    XCTAssertTrue(app.buttons["editor.item.1"].label.contains("当前重点"))
   }
 
   func testKeyboardNavigationHasNoVisualStatusAndClearsOnEscape() throws {
@@ -123,6 +130,49 @@ final class Keep3UITests: XCTestCase {
       app.debugDescription
     )
     XCTAssertEqual(calendarPreview.descendants(matching: .button).count, 0)
+  }
+
+  func testEditorKeepsEditsWhenSwitchingPriorities() throws {
+    try launchIsolatedApp()
+    defer { cleanUpIsolatedApp() }
+
+    let newItem = app.textFields["editor.newItemTitle"]
+    XCTAssertTrue(newItem.waitForExistence(timeout: 2))
+    XCTAssertFalse(app.buttons["editor.addItem"].isEnabled)
+    newItem.click()
+    newItem.typeText("First")
+    newItem.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(app.buttons["editor.item.1"].waitForExistence(timeout: 2))
+    addItem("Second")
+
+    let title = app.textFields["editor.title"]
+    title.click()
+    title.typeKey("a", modifierFlags: .command)
+    title.typeText("Edited")
+    let details = app.textViews["editor.details"]
+    details.click()
+    details.typeText("Notes")
+    app.buttons["editor.addSubitem"].click()
+    let subitem = app.textFields["editor.subitem.1"]
+    subitem.click()
+    subitem.typeText("Follow up")
+
+    app.buttons["editor.item.1"].click()
+    XCTAssertTrue(
+      app.textFields.matching(NSPredicate(format: "value == %@", "First"))["editor.title"]
+        .waitForExistence(timeout: 2), app.debugDescription
+    )
+    XCTAssertFalse(subitem.exists)
+    app.buttons["editor.item.2"].click()
+    XCTAssertTrue(
+      app.textFields.matching(NSPredicate(format: "value == %@", "Edited"))["editor.title"]
+        .waitForExistence(timeout: 2), app.debugDescription
+    )
+    XCTAssertEqual(details.value as? String, "Notes")
+    XCTAssertEqual(subitem.value as? String, "Follow up")
+    XCTAssertTrue(app.buttons["editor.item.1"].label.contains("当前重点"))
+    app.buttons["editor.removeSubitem.1"].click()
+    XCTAssertFalse(subitem.exists)
   }
 
   func testThreeItemLimitCurrentFocusAndReordering() throws {
@@ -179,9 +229,9 @@ final class Keep3UITests: XCTestCase {
     app.terminate()
     app.launch()
 
-    let historyTab = app.radioButtons["历史"]
-    XCTAssertTrue(historyTab.waitForExistence(timeout: 5))
-    historyTab.click()
+    let historyButton = app.buttons["editor.history"]
+    XCTAssertTrue(historyButton.waitForExistence(timeout: 5))
+    historyButton.click()
 
     XCTAssertTrue(
       app.buttons["history.exportAll"].waitForExistence(timeout: 2),
@@ -214,7 +264,7 @@ final class Keep3UITests: XCTestCase {
     addItem("Export Failure")
     app.buttons["editor.archive"].click()
     let stateBeforeExport = try Data(contentsOf: stateFileURL())
-    app.radioButtons["历史"].click()
+    app.buttons["editor.history"].click()
 
     let exportAll = app.buttons["history.exportAll"]
     XCTAssertTrue(exportAll.waitForExistence(timeout: 2))
@@ -238,7 +288,7 @@ final class Keep3UITests: XCTestCase {
     dismiss.click()
 
     XCTAssertFalse(app.buttons["editor.undoArchive"].exists)
-    app.radioButtons["历史"].click()
+    app.buttons["editor.history"].click()
     XCTAssertTrue(app.staticTexts["Dismiss Undo"].waitForExistence(timeout: 2))
   }
 
@@ -251,7 +301,7 @@ final class Keep3UITests: XCTestCase {
     let cancelActive = app.descendants(matching: .any)["editor.cancelDelete"]
     XCTAssertTrue(cancelActive.waitForExistence(timeout: 2), app.debugDescription)
     cancelActive.click()
-    XCTAssertTrue(app.staticTexts["Delete Active"].exists)
+    XCTAssertTrue(app.buttons["editor.item.1"].label.contains("Delete Active"))
 
     openActivePermanentDeleteConfirmation()
     let confirmActive = app.descendants(matching: .any)["editor.confirmDelete"]
@@ -261,7 +311,7 @@ final class Keep3UITests: XCTestCase {
 
     addItem("Delete History")
     app.buttons["editor.archive"].click()
-    app.radioButtons["历史"].click()
+    app.buttons["editor.history"].click()
     XCTAssertTrue(app.buttons["history.delete"].waitForExistence(timeout: 2))
     app.buttons["history.delete"].click()
     let cancelHistory = app.descendants(matching: .any)["history.cancelDelete"]
@@ -379,7 +429,7 @@ final class Keep3UITests: XCTestCase {
     XCTAssertEqual(titleField.value as? String, "Beta")
   }
 
-  func testExpandedPrioritiesKeep3ActionSelectsKeep3Tab() throws {
+  func testExpandedPrioritiesKeep3ActionReturnsToEditor() throws {
     try launchIsolatedApp(expandedSurface: true)
     defer { cleanUpIsolatedApp() }
 
@@ -401,7 +451,7 @@ final class Keep3UITests: XCTestCase {
     XCTAssertGreaterThan(keep3Button.frame.width, keep3Button.frame.height)
     keep3Button.click()
 
-    XCTAssertEqual(valueDescription(of: app.radioButtons["重点"]), "1")
+    XCTAssertTrue(app.windows["Keep3"].buttons["editor.history"].isHittable)
     let titleField = app.textFields["editor.title"]
     XCTAssertTrue(titleField.waitForExistence(timeout: 3))
     XCTAssertEqual(titleField.value as? String, "Beta")
@@ -516,7 +566,7 @@ final class Keep3UITests: XCTestCase {
     )
     XCTAssertFalse(app.buttons["overlay.keep3"].exists)
 
-    app.radioButtons["重点"].click()
+    app.typeKey("w", modifierFlags: .command)
     addItem("Calendar Fallback")
     openSettings()
     openSettingsCategory("calendar")
@@ -651,16 +701,16 @@ final class Keep3UITests: XCTestCase {
   }
 
   private func openActivePermanentDeleteConfirmation() {
-    app.buttons["editor.moreActions"].click()
+    app.popUpButtons["editor.moreActions"].click()
     let delete = app.descendants(matching: .any)["editor.permanentDelete"]
     XCTAssertTrue(delete.waitForExistence(timeout: 2), app.debugDescription)
     delete.click()
   }
 
   private func openSettings() {
-    let settingsTab = app.radioButtons["设置"]
-    XCTAssertTrue(settingsTab.waitForExistence(timeout: 2))
-    settingsTab.click()
+    let settingsButton = app.buttons["editor.settings"]
+    XCTAssertTrue(settingsButton.waitForExistence(timeout: 2))
+    settingsButton.click()
     XCTAssertTrue(
       app.descendants(matching: .any)["settings.category.general"]
         .waitForExistence(timeout: 2)

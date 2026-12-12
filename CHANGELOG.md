@@ -2,6 +2,20 @@
 
 All notable user-facing changes to Keep3 are recorded here.
 
+## [1.0.6] - Unreleased
+
+### Changed
+
+- Edit priorities directly in three illustrated cards. Expand a card to write,
+  drag its number or use the arrows to reorder, and choose the current focus
+  independently of priority order.
+- Notes grow with the text and scroll with the card. Numbered lines use hanging
+  indents. Return continues a list and a second Return ends it.
+- Open cards, History, and Settings in separate windows with Command-1,
+  Command-2, and Command-comma.
+- Card transitions distinguish reordering, archiving, restoring, and deleting.
+  Turn them off in Interaction settings or use macOS Reduce Motion.
+
 ## [1.0.5] - 2026-09-05
 
 ### Added
