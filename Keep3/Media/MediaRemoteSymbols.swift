@@ -1,40 +1,44 @@
 import Foundation
 
 enum MediaRemoteSymbolResolver {
-  static let mandatorySymbols = [
-    "MRMediaRemoteCommandInfoGetCommand",
-    "MRMediaRemoteCommandInfoGetEnabled",
-    "MRContentItemGetArtworkData",
-    "MRContentItemGetArtworkMIMEType",
-    "MRMediaRemoteCopySupportedCommands",
-    "MRMediaRemoteGetLocalOrigin",
-    "MRMediaRemoteGetNowPlayingClient",
-    "MRMediaRemoteGetNowPlayingClients",
-    "MRMediaRemoteGetNowPlayingInfo",
-    "MRMediaRemoteGetNowPlayingInfoForClient",
-    "MRMediaRemoteGetNowPlayingInfoForPlayer",
-    "MRMediaRemoteGetNowPlayingPlayerForClient",
-    "MRMediaRemoteGetNowPlayingApplicationIsPlaying",
-    "MRMediaRemoteGetNowPlayingApplicationPID",
-    "MRMediaRemoteGetSupportedCommandsForClient",
-    "MRMediaRemoteGetSupportedCommandsForPlayer",
-    "MRMediaRemoteRegisterForNowPlayingNotifications",
-    "MRMediaRemoteRequestNowPlayingPlaybackQueueForPlayerSync",
-    "MRMediaRemoteUnregisterForNowPlayingNotifications",
-    "MRMediaRemoteSendCommand",
-    "MRMediaRemoteSendCommandToClient",
-    "MRNowPlayingClientCreate",
-    "MRNowPlayingClientGetBundleIdentifier",
-    "MRNowPlayingClientGetParentAppBundleIdentifier",
-    "MRNowPlayingPlayerPathCreate",
-    "MRPlaybackQueueGetContentItemAtOffset",
-    "MRPlaybackQueueRequestCreateDefault",
-    "MRPlaybackQueueRequestSetIncludeArtwork",
-    "MRPlaybackQueueRequestSetReturnContentItemAssetsInUserCompletion",
-  ]
+  enum Required: String, CaseIterable {
+    case getCommand = "MRMediaRemoteCommandInfoGetCommand"
+    case getEnabled = "MRMediaRemoteCommandInfoGetEnabled"
+    case contentItemArtworkData = "MRContentItemGetArtworkData"
+    case contentItemArtworkMIMEType = "MRContentItemGetArtworkMIMEType"
+    case copySupportedCommands = "MRMediaRemoteCopySupportedCommands"
+    case localOrigin = "MRMediaRemoteGetLocalOrigin"
+    case client = "MRMediaRemoteGetNowPlayingClient"
+    case clients = "MRMediaRemoteGetNowPlayingClients"
+    case information = "MRMediaRemoteGetNowPlayingInfo"
+    case informationForClient = "MRMediaRemoteGetNowPlayingInfoForClient"
+    case informationForPlayer = "MRMediaRemoteGetNowPlayingInfoForPlayer"
+    case playerForClient = "MRMediaRemoteGetNowPlayingPlayerForClient"
+    case playing = "MRMediaRemoteGetNowPlayingApplicationIsPlaying"
+    case pid = "MRMediaRemoteGetNowPlayingApplicationPID"
+    case commandsForClient = "MRMediaRemoteGetSupportedCommandsForClient"
+    case commandsForPlayer = "MRMediaRemoteGetSupportedCommandsForPlayer"
+    case register = "MRMediaRemoteRegisterForNowPlayingNotifications"
+    case requestPlaybackQueue = "MRMediaRemoteRequestNowPlayingPlaybackQueueForPlayerSync"
+    case unregister = "MRMediaRemoteUnregisterForNowPlayingNotifications"
+    case sendCommand = "MRMediaRemoteSendCommand"
+    case sendCommandToClient = "MRMediaRemoteSendCommandToClient"
+    case createClient = "MRNowPlayingClientCreate"
+    case clientBundleIdentifier = "MRNowPlayingClientGetBundleIdentifier"
+    case clientParentBundleIdentifier = "MRNowPlayingClientGetParentAppBundleIdentifier"
+    case playerPathCreate = "MRNowPlayingPlayerPathCreate"
+    case contentItemAtOffset = "MRPlaybackQueueGetContentItemAtOffset"
+    case createPlaybackQueueRequest = "MRPlaybackQueueRequestCreateDefault"
+    case setPlaybackQueueRequestIncludeArtwork = "MRPlaybackQueueRequestSetIncludeArtwork"
+    case setPlaybackQueueRequestReturnAssets =
+      "MRPlaybackQueueRequestSetReturnContentItemAssetsInUserCompletion"
+  }
+
+  static let mandatorySymbols = Required.allCases.map(\.rawValue)
+  static let elapsedTimeSymbol = "MRMediaRemoteSetElapsedTime"
 
   private static let optionalSymbols: [(String, MediaCapability)] = [
-    ("MRMediaRemoteSetElapsedTime", .seek),
+    (elapsedTimeSymbol, .seek),
     ("MRMediaRemoteSetShuffleMode", .shuffle),
     ("MRMediaRemoteSetRepeatMode", .repeatMode),
   ]
@@ -51,13 +55,15 @@ enum MediaRemoteSymbolResolver {
         optionalCapabilities: []
       )
     }
-    let missingOptional = optionalSymbols.compactMap { symbol, _ in
-      lookup(symbol) == nil ? symbol : nil
+    var missingOptional: [String] = []
+    var capabilities: Set<MediaCapability> = []
+    for (symbol, capability) in optionalSymbols {
+      if lookup(symbol) != nil {
+        capabilities.insert(capability)
+      } else {
+        missingOptional.append(symbol)
+      }
     }
-    let capabilities = Set(
-      optionalSymbols.compactMap { symbol, capability in
-        lookup(symbol) == nil ? nil : capability
-      })
     return .init(
       status: .available,
       missingMandatorySymbols: [],
@@ -68,6 +74,24 @@ enum MediaRemoteSymbolResolver {
 }
 
 enum MediaRemoteClientSelectionPolicy {
+  static func orderedClients(
+    _ discovered: [AnyObject], systemSelected: AnyObject?, previouslySelected: AnyObject?
+  ) -> [AnyObject] {
+    var clients = discovered
+    if let systemSelected, !clients.contains(where: { $0 === systemSelected }) {
+      clients.append(systemSelected)
+    }
+    func index(of client: AnyObject?) -> Int? {
+      guard let client else { return nil }
+      return clients.firstIndex { $0 === client }
+    }
+    return orderedIndices(
+      clientCount: clients.count,
+      systemSelectedIndex: index(of: systemSelected),
+      previouslySelectedIndex: index(of: previouslySelected)
+    ).map { clients[$0] }
+  }
+
   static func orderedIndices(
     clientCount: Int,
     systemSelectedIndex: Int?,
@@ -77,14 +101,18 @@ enum MediaRemoteClientSelectionPolicy {
       return []
     }
 
+    let indices = 0..<clientCount
     var result: [Int] = []
-    for index in [
-      systemSelectedIndex,
-      previouslySelectedIndex,
-    ].compactMap({ $0 }) + Array(0..<clientCount) {
-      guard (0..<clientCount).contains(index), !result.contains(index) else {
-        continue
-      }
+    result.reserveCapacity(clientCount)
+    if let current = systemSelectedIndex, indices.contains(current) {
+      result.append(current)
+    }
+    if let previous = previouslySelectedIndex, indices.contains(previous),
+      previous != systemSelectedIndex
+    {
+      result.append(previous)
+    }
+    for index in indices where index != systemSelectedIndex && index != previouslySelectedIndex {
       result.append(index)
     }
     return result
