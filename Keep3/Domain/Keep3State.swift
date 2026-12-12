@@ -20,12 +20,10 @@ struct Keep3State: Equatable, Sendable {
   static let maximumItemCount = 3
 
   private(set) var items: [FocusItem]
-  private(set) var currentFocusID: UUID?
   private(set) var archivedItems: [ArchivedFocusItem]
 
   init() {
     items = []
-    currentFocusID = nil
     archivedItems = []
   }
 
@@ -40,16 +38,16 @@ struct Keep3State: Equatable, Sendable {
       archivedItems: archivedItems
     )
     self.items = items
-    self.currentFocusID = currentFocusID
     self.archivedItems = archivedItems
+    // Older documents can designate any card. Keep that choice and the
+    // relative order of the other cards without rewriting the file on load.
+    if let currentFocusID {
+      try setCurrentFocus(id: currentFocusID)
+    }
   }
 
-  var currentFocus: FocusItem? {
-    guard let currentFocusID else {
-      return nil
-    }
-    return items.first { $0.id == currentFocusID }
-  }
+  var currentFocus: FocusItem? { items.first }
+  var currentFocusID: UUID? { items.first?.id }
 
   mutating func add(_ item: FocusItem) throws {
     guard items.count < Self.maximumItemCount else {
@@ -63,9 +61,6 @@ struct Keep3State: Equatable, Sendable {
     }
 
     items.append(item)
-    if currentFocusID == nil {
-      currentFocusID = item.id
-    }
   }
 
   mutating func remove(id: UUID) throws {
@@ -73,14 +68,7 @@ struct Keep3State: Equatable, Sendable {
       throw MutationError.itemNotFound
     }
 
-    let removedCurrentFocus = currentFocusID == id
     items.remove(at: index)
-
-    if items.isEmpty {
-      currentFocusID = nil
-    } else if removedCurrentFocus {
-      currentFocusID = items[0].id
-    }
   }
 
   @discardableResult
@@ -113,8 +101,7 @@ struct Keep3State: Equatable, Sendable {
 
   mutating func undoArchive(
     id: UUID,
-    to destinationIndex: Int,
-    restoringCurrentFocus: Bool
+    to destinationIndex: Int
   ) throws {
     guard items.count < Self.maximumItemCount else {
       throw MutationError.itemLimitReached
@@ -132,16 +119,10 @@ struct Keep3State: Equatable, Sendable {
 
     let archivedItem = archivedItems.remove(at: archiveIndex)
     items.insert(archivedItem.item, at: destinationIndex)
-    if restoringCurrentFocus || currentFocusID == nil {
-      currentFocusID = archivedItem.id
-    }
   }
 
   mutating func setCurrentFocus(id: UUID) throws {
-    guard items.contains(where: { $0.id == id }) else {
-      throw MutationError.itemNotFound
-    }
-    currentFocusID = id
+    try moveItem(id: id, to: 0)
   }
 
   mutating func updateItem(

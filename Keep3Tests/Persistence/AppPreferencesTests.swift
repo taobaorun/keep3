@@ -4,6 +4,66 @@ import XCTest
 
 @MainActor
 final class AppPreferencesTests: XCTestCase {
+  func testEffectiveWidthsMatchRealNotchedPreviewAndIndependentFloatingPreference() {
+    let (defaults, suiteName) = makeDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let preferences = AppPreferences(defaults: defaults)
+    preferences.setCapsuleWidth(330)
+    let notched = DisplayDescriptor(
+      frame: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+      visibleFrame: CGRect(x: 0, y: 0, width: 1728, height: 1079),
+      safeAreaInsets: DisplayInsets(top: 32, left: 0, bottom: 0, right: 0),
+      auxiliaryTopLeftArea: CGRect(x: 0, y: 1085, width: 771, height: 32),
+      auxiliaryTopRightArea: CGRect(x: 956, y: 1085, width: 772, height: 32))
+    let external = DisplayDescriptor(
+      frame: notched.frame, visibleFrame: notched.visibleFrame, safeAreaInsets: .zero,
+      auxiliaryTopLeftArea: nil, auxiliaryTopRightArea: nil)
+    XCTAssertNil(DisplayGeometry(descriptor: external).focusWidthRange)
+    XCTAssertEqual(DisplayGeometry(descriptor: notched).focusWidthRange, 377...420)
+    for (preset, width) in zip(NotchedWidth.allCases, [377.0, 399.0, 420.0]) {
+      preferences.setNotchedWidth(preset)
+      let geometry = DisplayGeometry(
+        descriptor: notched, metrics: preferences.focusMetrics(on: notched))
+      let compact = geometry.layout(level: .compact)
+      XCTAssertEqual(compact.surfaceFrameInScreen.width, width)
+      XCTAssertEqual(geometry.expandedFrame.width, width)
+      XCTAssertEqual(
+        compact.presentationStyle, .notchAttached(notchSize: CGSize(width: 185, height: 32)))
+      let floating = DisplayGeometry(
+        descriptor: external, metrics: preferences.focusMetrics(on: external))
+      XCTAssertEqual(floating.compactFrame.width, 330)
+      XCTAssertEqual(floating.expandedFrame.width, 362)
+      XCTAssertEqual(floating.layout(level: .compact).presentationStyle, .floatingCapsule)
+    }
+  }
+
+  func testFirstCardOnlyOpensOnceForAnInteractiveFreshStart() {
+    let (defaults, suiteName) = makeDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let preferences = AppPreferences(defaults: defaults)
+    XCTAssertFalse(preferences.shouldOpenFirstCard(isNewDocument: true, backgroundLaunch: true))
+    XCTAssertFalse(preferences.shouldOpenFirstCard(isNewDocument: false, backgroundLaunch: false))
+    XCTAssertTrue(preferences.shouldOpenFirstCard(isNewDocument: true, backgroundLaunch: false))
+    preferences.markEditorOpened()
+    XCTAssertFalse(
+      AppPreferences(defaults: defaults).shouldOpenFirstCard(
+        isNewDocument: true, backgroundLaunch: false))
+  }
+
+  func testNotchedWidthAndVisibilitySurviveLaunchWithoutChangingExternalScreenWidth() {
+    let (defaults, suiteName) = makeDefaults()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let preferences = AppPreferences(defaults: defaults)
+    XCTAssertTrue(preferences.showsFocusTitle)
+    preferences.setCapsuleWidth(330)
+    preferences.setNotchedWidth(.wide)
+    preferences.setShowsFocusTitle(false)
+    let reloaded = AppPreferences(defaults: defaults)
+    XCTAssertEqual(reloaded.capsuleWidth, 330)
+    XCTAssertEqual(reloaded.notchedWidth, .wide)
+    XCTAssertFalse(reloaded.showsFocusTitle)
+  }
+
   func testDefaultsMatchProductDecisions() {
     let (defaults, suiteName) = makeDefaults()
     defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -147,12 +207,12 @@ final class AppPreferencesTests: XCTestCase {
   }
 
   func testSettingsCategoriesPreserveVisualOrderAndExposeEventEntries() {
+    XCTAssertEqual(SettingsCategory.allCases.map(\.title), ["通用", "屏幕顶部", "交互", "正在播放", "日历"])
     XCTAssertEqual(
       SettingsCategory.allCases,
       [
         .general,
         .focusSurface,
-        .rotation,
         .interaction,
         .media,
         .calendar,

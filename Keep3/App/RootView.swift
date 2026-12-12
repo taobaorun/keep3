@@ -19,6 +19,7 @@ extension EnvironmentValues {
 
 struct RootView: View {
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.colorScheme) private var scheme
   let model: AppModel
   @ObservedObject var preferences: AppPreferences
   let onHistory: () -> Void
@@ -29,16 +30,16 @@ struct RootView: View {
       HStack(spacing: 6) {
         Image(nsImage: NSApplication.shared.applicationIconImage)
           .resizable()
-          .frame(width: 25, height: 25)
+          .frame(width: 21, height: 21)
           .accessibilityLabel("Keep3")
           .accessibilityIdentifier("editor.brandLogo")
         Text("Keep3")
-          .font(.system(size: 16, weight: .semibold))
+          .font(.system(size: 14, weight: .semibold))
           .accessibilityIdentifier("editor.brandName")
       }
       .frame(maxWidth: .infinity)
       .overlay(alignment: .trailing) {
-        HStack(spacing: 8) {
+        HStack(spacing: 2) {
           Button("历史记录", systemImage: "clock.arrow.circlepath", action: onHistory)
             .accessibilityIdentifier("editor.history")
             .help("历史记录与导出")
@@ -48,14 +49,18 @@ struct RootView: View {
         }
         .font(.body)
         .labelStyle(.iconOnly)
-        .buttonStyle(EditorButtonStyle(iconOnly: true))
+        .buttonStyle(EditorIconStyle())
       }
       .padding(.horizontal, 21)
       .frame(height: 58)
-      EditorView(model: model)
+      EditorView(model: model, preferences: preferences)
     }
     .environment(\.reduceCardMotion, systemReduceMotion || !preferences.isCardMotionEnabled)
-    .modifier(EditorCanvas())
+    .background(
+      scheme == .dark
+        ? Color(red: 0.14, green: 0.14, blue: 0.16)
+        : Color(red: 0.98, green: 0.977, blue: 0.972)
+    )
     .frame(minWidth: 720, minHeight: 520)
     .ignoresSafeArea()
     .tint(Color("AccentColor"))

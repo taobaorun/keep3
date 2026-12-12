@@ -2,10 +2,11 @@ import SwiftUI
 
 struct MediaSettingsView: View {
   @ObservedObject var preferences: MediaPreferences
+  let display: DisplayDescriptor?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      MediaSettingsPreview(preferences: preferences)
+      MediaSettingsPreview(preferences: preferences, display: display)
       behaviorSection
       appearanceSection
       sourceSection
@@ -13,10 +14,10 @@ struct MediaSettingsView: View {
   }
 
   private var behaviorSection: some View {
-    GroupBox("播放接管") {
+    GroupBox("播放") {
       VStack(alignment: .leading, spacing: 12) {
         Toggle(
-          "在顶部表面显示正在播放",
+          "在屏幕顶部显示播放器",
           isOn: binding(
             get: { preferences.isMediaFirstEnabled },
             set: preferences.setMediaFirstEnabled
@@ -55,11 +56,8 @@ struct MediaSettingsView: View {
           }
           .accessibilityIdentifier("settings.media.quickPeekDuration")
         }
-
-        Text("左右双指滑动切歌；确认成功后以轻量提示显示歌名和歌手，不会打断当前工作。")
-          .font(.caption)
-          .foregroundStyle(.secondary)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 
@@ -117,41 +115,42 @@ struct MediaSettingsView: View {
           Text("复制来源链接").tag(MediaSecondaryAction.copySource)
         }
 
-        Text("只有当前播放器明确提供对应能力时，辅助按钮才会出现。")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-
-        HStack {
-          Text("背景浓度")
-          Slider(
-            value: binding(
-              get: { preferences.backgroundOpacity },
-              set: preferences.setBackgroundOpacity
-            ),
-            in: MediaPreferences.backgroundOpacityRange
-          )
-          Text("\(Int(preferences.backgroundOpacity * 100))%")
-            .monospacedDigit()
+        if preferences.secondaryAction != .none {
+          Text("仅在播放器支持时显示。")
+            .font(.caption)
             .foregroundStyle(.secondary)
-            .frame(width: 42, alignment: .trailing)
+        }
+
+        if display.flatMap({ DisplayGeometry(descriptor: $0).focusWidthRange }) == nil {
+          HStack {
+            Text("背景不透明度")
+            Slider(
+              value: binding(
+                get: { preferences.backgroundOpacity },
+                set: preferences.setBackgroundOpacity
+              ),
+              in: MediaPreferences.backgroundOpacityRange
+            )
+            Text("\(Int(preferences.backgroundOpacity * 100))%")
+              .monospacedDigit()
+              .foregroundStyle(.secondary)
+              .frame(width: 42, alignment: .trailing)
+          }
         }
       }
     }
   }
 
   private var sourceSection: some View {
-    GroupBox("来源规则") {
+    GroupBox("播放器") {
       VStack(alignment: .leading, spacing: 10) {
         Toggle(
-          "播放器在最前方时不显示胶囊",
+          "播放器在最前方时隐藏顶部播放控制",
           isOn: binding(
             get: { preferences.hidesFrontmostSource },
             set: preferences.setHidesFrontmostSource
           )
         )
-        Text("暂停或停止后仍可手动切回播放器；退出或隐藏来源后移除。")
-          .font(.caption)
-          .foregroundStyle(.secondary)
 
         if !preferences.suppressedBundleIdentifiers.isEmpty {
           Divider()
@@ -192,11 +191,11 @@ struct MediaSettingsView: View {
   private var permissionDescription: String {
     switch preferences.automationPermissionPosture {
     case .notRequested:
-      "增强播放器操作尚未请求自动化权限；基础媒体控制不依赖它。"
+      "基础播放控制无需自动化权限。"
     case .granted:
       "增强播放器操作已获授权。"
     case .denied:
-      "增强播放器操作未获授权；基础媒体控制仍可使用。"
+      "自动化未授权，基础控制可用。"
     }
   }
 
@@ -221,6 +220,7 @@ struct MediaSettingsView: View {
 
 private struct MediaSettingsPreview: View {
   let preferences: MediaPreferences
+  let display: DisplayDescriptor?
 
   private var payload: MediaSurfacePayload {
     let session = MediaSession.normalize(
@@ -249,32 +249,14 @@ private struct MediaSettingsPreview: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("实时预览")
-        .font(.headline)
+    return SurfacePreviewFrame(display: display, metrics: .media) { style, size in
       MediaSurfaceView(
-        payload: payload,
-        presentationStyle: .floatingCapsule,
-        surfaceSize: CGSize(width: 310, height: 44),
-        onAction: { _ in },
-        onActivateSurface: {},
-        onRequestKeyboardNavigation: {},
+        payload: payload, presentationStyle: style, surfaceSize: size,
+        onAction: { _ in }, onActivateSurface: {}, onRequestKeyboardNavigation: {},
         onSurfaceNavigation: { _ in }
       )
-      .allowsHitTesting(false)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel("媒体胶囊外观预览：夏夜晚风，Keep3 Radio")
-      .accessibilityIdentifier("settings.media.preview.surface")
-      Text("预览使用与顶部媒体胶囊相同的外观与辅助功能规则。")
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
-    .padding(18)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      .quaternary,
-      in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-    )
-    .accessibilityIdentifier("settings.media.preview")
+    .accessibilityLabel("正在播放的外观预览")
+    .accessibilityIdentifier("settings.media.preview.surface")
   }
 }

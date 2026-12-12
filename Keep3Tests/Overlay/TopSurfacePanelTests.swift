@@ -8,7 +8,7 @@ import XCTest
 final class TopSurfacePanelTests: XCTestCase {
   func testPanelCannotTakeKeyboardFocus() throws {
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 280, height: 44),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 280, height: 44)),
       content: try makeContent(title: "当前重点")
     )
 
@@ -20,40 +20,37 @@ final class TopSurfacePanelTests: XCTestCase {
 
   func testPanelAllowsFocusOnlyDuringExplicitKeyboardNavigation() throws {
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 360, height: 216),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 360, height: 216)),
       content: try makeContent(title: "当前重点", isExpanded: true)
     )
 
-    panel.setKeyboardNavigationEnabled(true, activateApplication: false)
+    panel.beginKeyboardNavigation(activateApplication: false)
     XCTAssertTrue(panel.canBecomeKey)
 
-    panel.setKeyboardNavigationEnabled(false, activateApplication: false)
+    panel.endKeyboardNavigation()
     XCTAssertFalse(panel.canBecomeKey)
   }
 
   func testMediaTakeoverPreservesExplicitKeyboardNavigation() throws {
     let frame = CGRect(x: 100, y: 100, width: 360, height: 216)
     let panel = TopSurfacePanel(
-      contentRect: frame,
+      layout: floatingLayout(frame),
       content: try makeContent(title: "当前重点", isExpanded: true)
     )
-    panel.setKeyboardNavigationEnabled(true, activateApplication: false)
+    defer {
+      panel.endKeyboardNavigation()
+      panel.orderOut(nil)
+    }
+    panel.beginKeyboardNavigation(activateApplication: false)
     XCTAssertTrue(panel.canBecomeKey)
 
-    panel.update(
-      mediaPayload: MediaSurfacePayload(
-        sessionID: "session-1",
-        contentRevision: 1,
-        isExpanded: true,
-        areControlsEnabled: true
-      ),
-      presentationStyle: .floatingCapsule,
-      surfaceFrameInPanel: CGRect(origin: .zero, size: frame.size),
-      onHoverChanged: { _ in },
-      onScroll: { _ in },
-      onActivateSurface: {},
-      onMediaAction: { _ in }
+    let media = MediaSurfacePayload(
+      sessionID: "session-1",
+      contentRevision: 1,
+      isExpanded: true,
+      areControlsEnabled: true
     )
+    panel.update(layout: floatingLayout(frame), content: .media(media))
 
     XCTAssertTrue(panel.canBecomeKey)
   }
@@ -61,15 +58,15 @@ final class TopSurfacePanelTests: XCTestCase {
   func testKeyboardGuidanceFollowsTheCurrentPanelContent() throws {
     let frame = CGRect(x: 100, y: 100, width: 360, height: 216)
     let panel = TopSurfacePanel(
-      contentRect: frame,
+      layout: floatingLayout(frame),
       content: try makeContent(title: "当前重点", isExpanded: true)
     )
     defer {
-      panel.setKeyboardNavigationEnabled(false, activateApplication: false)
+      panel.endKeyboardNavigation()
       panel.orderOut(nil)
     }
 
-    panel.setKeyboardNavigationEnabled(true, activateApplication: false)
+    panel.beginKeyboardNavigation(activateApplication: false)
     XCTAssertEqual(
       panel.renderedKeyboardNavigationGuidance,
       .priorities(itemCount: 1, level: .expanded)
@@ -92,21 +89,13 @@ final class TopSurfacePanelTests: XCTestCase {
         )
       )
     )
-    panel.update(
-      mediaPayload: media,
-      presentationStyle: .floatingCapsule,
-      surfaceFrameInPanel: CGRect(origin: .zero, size: frame.size),
-      onHoverChanged: { _ in },
-      onScroll: { _ in },
-      onActivateSurface: {},
-      onMediaAction: { _ in }
-    )
+    panel.update(layout: floatingLayout(frame), content: .media(media))
 
     XCTAssertEqual(
       panel.renderedKeyboardNavigationGuidance,
       .media(capabilities: [.next])
     )
-    XCTAssertEqual(panel.renderedSurfaceFrameAnimationKind, .none)
+    XCTAssertEqual(panel.rendered.frameAnimationKind, .none)
   }
 
   func testKeyboardGuidanceOnlyAdvertisesAvailableActionsAtEachLevel() {
@@ -194,16 +183,16 @@ final class TopSurfacePanelTests: XCTestCase {
   func testExplicitKeyboardSessionRoutesHorizontalArrowsExactlyOnce() throws {
     var directions: [TopSurfaceBrowseDirection] = []
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 360, height: 216),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 360, height: 216)),
       content: try makeContent(title: "当前重点", isExpanded: true),
-      onNavigate: { directions.append($0) }
+      actions: .init(onBrowse: { directions.append($0) })
     )
     defer {
-      panel.setKeyboardNavigationEnabled(false, activateApplication: false)
+      panel.endKeyboardNavigation()
       panel.orderOut(nil)
     }
 
-    panel.setKeyboardNavigationEnabled(true, activateApplication: false)
+    panel.beginKeyboardNavigation(activateApplication: false)
     panel.makeKeyAndOrderFront(nil)
     try XCTSkipUnless(
       panel.isKeyWindow,
@@ -222,16 +211,16 @@ final class TopSurfacePanelTests: XCTestCase {
   {
     var events: [SurfaceScrollEvent] = []
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 360, height: 216),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 360, height: 216)),
       content: try makeContent(title: "当前重点", isExpanded: true),
-      onScroll: { events.append($0) }
+      actions: .init(onScroll: { events.append($0) })
     )
     defer {
-      panel.setKeyboardNavigationEnabled(false, activateApplication: false)
+      panel.endKeyboardNavigation()
       panel.orderOut(nil)
     }
 
-    panel.setKeyboardNavigationEnabled(true, activateApplication: false)
+    panel.beginKeyboardNavigation(activateApplication: false)
     panel.makeKeyAndOrderFront(nil)
     try XCTSkipUnless(
       panel.isKeyWindow,
@@ -252,16 +241,16 @@ final class TopSurfacePanelTests: XCTestCase {
   func testKeyboardSessionPassesArrowThroughAfterPanelLosesKeyStatus() throws {
     var directions: [TopSurfaceBrowseDirection] = []
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 360, height: 216),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 360, height: 216)),
       content: try makeContent(title: "当前重点", isExpanded: true),
-      onNavigate: { directions.append($0) }
+      actions: .init(onBrowse: { directions.append($0) })
     )
     defer {
-      panel.setKeyboardNavigationEnabled(false, activateApplication: false)
+      panel.endKeyboardNavigation()
       panel.orderOut(nil)
     }
 
-    panel.setKeyboardNavigationEnabled(true, activateApplication: false)
+    panel.beginKeyboardNavigation(activateApplication: false)
     panel.resignKey()
 
     panel.sendEvent(keyDownEvent(keyCode: 124, windowNumber: panel.windowNumber))
@@ -272,9 +261,9 @@ final class TopSurfacePanelTests: XCTestCase {
   func testDisabledKeyboardSessionDoesNotRouteArrows() throws {
     var directions: [TopSurfaceBrowseDirection] = []
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 360, height: 216),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 360, height: 216)),
       content: try makeContent(title: "当前重点", isExpanded: true),
-      onNavigate: { directions.append($0) }
+      actions: .init(onBrowse: { directions.append($0) })
     )
     defer { panel.orderOut(nil) }
 
@@ -286,15 +275,15 @@ final class TopSurfacePanelTests: XCTestCase {
   func testExplicitKeyboardSessionDoesNotRouteModifiedArrows() throws {
     var directions: [TopSurfaceBrowseDirection] = []
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 360, height: 216),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 360, height: 216)),
       content: try makeContent(title: "当前重点", isExpanded: true),
-      onNavigate: { directions.append($0) }
+      actions: .init(onBrowse: { directions.append($0) })
     )
     defer {
-      panel.setKeyboardNavigationEnabled(false, activateApplication: false)
+      panel.endKeyboardNavigation()
       panel.orderOut(nil)
     }
-    panel.setKeyboardNavigationEnabled(true, activateApplication: false)
+    panel.beginKeyboardNavigation(activateApplication: false)
     panel.makeKeyAndOrderFront(nil)
     try XCTSkipUnless(
       panel.isKeyWindow,
@@ -320,16 +309,16 @@ final class TopSurfacePanelTests: XCTestCase {
   func testKeyboardSessionPassesArrowThroughAfterEventViewLosesFocus() throws {
     var directions: [TopSurfaceBrowseDirection] = []
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 360, height: 216),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 360, height: 216)),
       content: try makeContent(title: "当前重点", isExpanded: true),
-      onNavigate: { directions.append($0) }
+      actions: .init(onBrowse: { directions.append($0) })
     )
     defer {
-      panel.setKeyboardNavigationEnabled(false, activateApplication: false)
+      panel.endKeyboardNavigation()
       panel.orderOut(nil)
     }
 
-    panel.setKeyboardNavigationEnabled(true, activateApplication: false)
+    panel.beginKeyboardNavigation(activateApplication: false)
     panel.makeKeyAndOrderFront(nil)
     try XCTSkipUnless(
       panel.isKeyWindow,
@@ -344,7 +333,7 @@ final class TopSurfacePanelTests: XCTestCase {
 
   func testPanelUsesStatusLevelAndJoinsSpaces() throws {
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 280, height: 44),
+      layout: floatingLayout(CGRect(x: 100, y: 100, width: 280, height: 44)),
       content: try makeContent(title: "当前重点")
     )
 
@@ -361,15 +350,17 @@ final class TopSurfacePanelTests: XCTestCase {
       notchSize: CGSize(width: 185, height: 32)
     )
     let panel = TopSurfacePanel(
-      contentRect: CGRect(x: 100, y: 100, width: 377, height: 216),
-      surfaceFrameInPanel: CGRect(x: 0, y: 184, width: 377, height: 32),
-      content: try makeContent(title: "当前重点"),
-      presentationStyle: presentationStyle
+      layout: SurfaceLayout(
+        panelFrame: CGRect(x: 100, y: 100, width: 377, height: 216),
+        surfaceFrameInPanel: CGRect(x: 0, y: 184, width: 377, height: 32),
+        obstructionSize: CGSize(width: 185, height: 32)
+      ),
+      content: try makeContent(title: "当前重点")
     )
 
-    XCTAssertEqual(panel.renderedPresentationStyle, presentationStyle)
+    XCTAssertEqual(panel.rendered.presentationStyle, presentationStyle)
     XCTAssertEqual(
-      panel.renderedSurfaceFrameInPanel,
+      panel.rendered.layout.surfaceFrameInPanel,
       CGRect(x: 0, y: 184, width: 377, height: 32)
     )
     XCTAssertFalse(panel.hasShadow)
@@ -416,9 +407,10 @@ final class TopSurfacePanelTests: XCTestCase {
   }
 
   func testHostedMediaSurfaceConvertsTopAnchoredPanelCoordinatesToSwiftUI() {
-    let layout = TopSurfaceHostedLayout(
-      panelSize: CGSize(width: 344, height: 170),
-      surfaceFrameInPanel: CGRect(x: 35.5, y: 106, width: 273, height: 64)
+    let layout = SurfaceLayout(
+      panelFrame: CGRect(x: 100, y: 500, width: 344, height: 170),
+      surfaceFrameInPanel: CGRect(x: 35.5, y: 106, width: 273, height: 64),
+      obstructionSize: nil
     )
 
     XCTAssertEqual(
@@ -482,118 +474,61 @@ final class TopSurfacePanelTests: XCTestCase {
     )
   }
 
-  func testFrameAnimationPolicySeparatesKeyboardLevelContentAndMediaCauses() {
-    let compactTitle = SurfaceFrameAnimationContext(
-      component: .priorities,
-      level: .compact,
-      transitionCause: .contentUpdate,
-      focusContentClass: .titleOnly,
-      mediaTrackChangeDirection: nil,
-      mediaTrackPeek: nil
+  func testFrameAnimationDistinguishesUserActionsFromContentChanges() throws {
+    let compact = try makeContent(title: "标题")
+    let expanded = TopSurfacePanelContent.focus(
+      TopSurfaceContent(
+        item: try FocusItem(title: "标题"), position: 1, itemCount: 1, isCurrentFocus: true,
+        isExpanded: true,
+        navigationContext: .init(availableComponents: [.priorities], transitionCause: .gesture)
+      )
     )
-    let expandedTitle = SurfaceFrameAnimationContext(
-      component: .priorities,
-      level: .expanded,
-      transitionCause: .gesture,
-      focusContentClass: .titleOnly,
-      mediaTrackChangeDirection: nil,
-      mediaTrackPeek: nil
+    let supporting = TopSurfacePanelContent.focus(
+      TopSurfaceContent(
+        item: try FocusItem(title: "标题", details: "说明"), position: 1, itemCount: 1,
+        isCurrentFocus: true, isExpanded: false
+      )
     )
-    let compactSupporting = SurfaceFrameAnimationContext(
-      component: .priorities,
-      level: .compact,
-      transitionCause: .contentUpdate,
-      focusContentClass: .supportingContent,
-      mediaTrackChangeDirection: nil,
-      mediaTrackPeek: nil
-    )
-    let settledMedia = SurfaceFrameAnimationContext(
-      component: .media,
-      level: .compact,
-      transitionCause: .contentUpdate,
-      focusContentClass: nil,
-      mediaTrackChangeDirection: nil,
-      mediaTrackPeek: nil
-    )
-    let changingMedia = SurfaceFrameAnimationContext(
-      component: .media,
-      level: .compact,
-      transitionCause: .contentUpdate,
-      focusContentClass: nil,
-      mediaTrackChangeDirection: .next,
-      mediaTrackPeek: nil
-    )
+    XCTAssertEqual(expanded.frameAnimation(from: compact, keyboardNavigationActive: false), .level)
+    XCTAssertEqual(expanded.frameAnimation(from: compact, keyboardNavigationActive: true), .none)
+    XCTAssertEqual(supporting.frameAnimation(from: compact, keyboardNavigationActive: false), .none)
+  }
 
-    XCTAssertEqual(
-      SurfaceFrameAnimationPolicy.resolve(
-        previous: compactTitle,
-        next: expandedTitle,
-        previousKeyboardNavigationActive: false,
-        keyboardNavigationActive: false
-      ),
-      .level
+  func testFrameAnimationSeparatesMediaGesturesKeyboardAndAutomaticExit() throws {
+    func media(
+      direction: MediaTrackDirection? = nil,
+      cause: SurfaceTransitionCause = .contentUpdate,
+      expanded: Bool = false
+    ) -> TopSurfacePanelContent {
+      .media(
+        MediaSurfacePayload(
+          sessionID: "track", contentRevision: 1, isExpanded: expanded, areControlsEnabled: true,
+          trackChangeDirection: direction,
+          navigationContext: .init(
+            availableComponents: [.media, .priorities], transitionCause: cause)
+        )
+      )
+    }
+    let settled = media()
+    let change = media(direction: .next)
+    let keyboard = media(direction: .next, cause: .keyboard)
+    let exit = TopSurfacePanelContent.focus(
+      TopSurfaceContent(
+        item: try FocusItem(title: "标题"), position: 1, itemCount: 1, isCurrentFocus: true,
+        isExpanded: false,
+        navigationContext: .init(availableComponents: [.priorities], transitionCause: .mediaExit)
+      )
     )
     XCTAssertEqual(
-      SurfaceFrameAnimationPolicy.resolve(
-        previous: compactTitle,
-        next: expandedTitle,
-        previousKeyboardNavigationActive: false,
-        keyboardNavigationActive: true
-      ),
-      .none
-    )
+      change.frameAnimation(from: settled, keyboardNavigationActive: false), .mediaTransient)
+    XCTAssertEqual(keyboard.frameAnimation(from: settled, keyboardNavigationActive: true), .none)
+    // The navigation cause can outlive the keyboard session while media keeps updating.
     XCTAssertEqual(
-      SurfaceFrameAnimationPolicy.resolve(
-        previous: compactTitle,
-        next: compactSupporting,
-        previousKeyboardNavigationActive: false,
-        keyboardNavigationActive: false
-      ),
-      .none
-    )
+      keyboard.frameAnimation(from: settled, keyboardNavigationActive: false), .mediaTransient)
     XCTAssertEqual(
-      SurfaceFrameAnimationPolicy.resolve(
-        previous: settledMedia,
-        next: changingMedia,
-        previousKeyboardNavigationActive: false,
-        keyboardNavigationActive: false
-      ),
-      .mediaTransient
-    )
-
-    let automaticMediaExit = SurfaceFrameAnimationContext(
-      component: .priorities,
-      level: .compact,
-      transitionCause: .mediaExit,
-      focusContentClass: .titleOnly,
-      mediaTrackChangeDirection: nil,
-      mediaTrackPeek: nil
-    )
+      exit.frameAnimation(from: media(expanded: true), keyboardNavigationActive: false), .none)
     XCTAssertEqual(
-      SurfaceFrameAnimationPolicy.resolve(
-        previous: SurfaceFrameAnimationContext(
-          component: .media,
-          level: .expanded,
-          transitionCause: .contentUpdate,
-          focusContentClass: nil,
-          mediaTrackChangeDirection: nil,
-          mediaTrackPeek: nil
-        ),
-        next: automaticMediaExit,
-        previousKeyboardNavigationActive: false,
-        keyboardNavigationActive: false
-      ),
-      .none
-    )
-    XCTAssertEqual(
-      SurfaceFrameAnimationPolicy.resolve(
-        previous: compactTitle,
-        next: expandedTitle,
-        previousKeyboardNavigationActive: true,
-        keyboardNavigationActive: false
-      ),
-      .none
-    )
+      media(cause: .gesture).frameAnimation(from: exit, keyboardNavigationActive: false), .level)
   }
 
   func testLatestWinsFocusTitlePresentationBoundsLayersAndCancelsStaleCompletion() {
@@ -668,8 +603,8 @@ final class TopSurfacePanelTests: XCTestCase {
     let minimumLayout = FloatingCompactTitleLayout(surfaceWidth: 220)
     let standardLayout = FloatingCompactTitleLayout(surfaceWidth: 280)
 
-    XCTAssertEqual(minimumLayout.titleWidth, 165, accuracy: 0.001)
-    XCTAssertEqual(standardLayout.titleWidth, 225, accuracy: 0.001)
+    XCTAssertEqual(minimumLayout.titleWidth, 146, accuracy: 0.001)
+    XCTAssertEqual(standardLayout.titleWidth, 206, accuracy: 0.001)
     XCTAssertEqual(
       FloatingCompactTitleLayout(surfaceWidth: 40).titleWidth,
       0,
@@ -683,28 +618,19 @@ final class TopSurfacePanelTests: XCTestCase {
     let movedFrame = CGRect(x: 400, y: 520, width: 360, height: 216)
     defer { controller.remove() }
 
-    controller.show(
-      frame: initialFrame,
-      content: try makeContent(title: "写 Keep3")
-    )
+    let initial = try makeContent(title: "写 Keep3")
+    controller.show(layout: floatingLayout(initialFrame), content: initial)
 
     let originalPanel = try XCTUnwrap(controller.panel)
     XCTAssertEqual(originalPanel.frame, initialFrame)
     XCTAssertTrue(originalPanel.isVisible)
-    XCTAssertEqual(originalPanel.renderedContent.item.title, "写 Keep3")
-
-    controller.show(
-      frame: movedFrame,
-      content: try makeContent(
-        title: "发布 Keep3",
-        isExpanded: true
-      )
-    )
+    XCTAssertEqual(originalPanel.rendered.content, initial)
+    let expanded = try makeContent(title: "发布 Keep3", isExpanded: true)
+    controller.show(layout: floatingLayout(movedFrame), content: expanded)
 
     XCTAssertTrue(controller.panel === originalPanel)
     XCTAssertEqual(controller.panel?.frame, movedFrame)
-    XCTAssertEqual(originalPanel.renderedContent.item.title, "发布 Keep3")
-    XCTAssertTrue(originalPanel.renderedContent.isExpanded)
+    XCTAssertEqual(originalPanel.rendered.content, expanded)
 
     controller.remove()
 
@@ -741,7 +667,7 @@ final class TopSurfacePanelTests: XCTestCase {
 
     XCTAssertEqual(panel.frame, expandedPanelFrame)
     XCTAssertEqual(
-      panel.renderedSurfaceFrameInPanel,
+      panel.rendered.layout.surfaceFrameInPanel,
       expandedLayout.surfaceFrameInPanel
     )
     XCTAssertTrue(controller.panel === panel)
@@ -753,7 +679,7 @@ final class TopSurfacePanelTests: XCTestCase {
     defer { controller.remove() }
 
     controller.show(
-      frame: frame,
+      layout: floatingLayout(frame),
       content: try makeContent(title: "写 Keep3")
     )
     let panel = try XCTUnwrap(controller.panel)
@@ -781,17 +707,14 @@ final class TopSurfacePanelTests: XCTestCase {
       obstructionSize: nil
     )
 
-    controller.showMedia(layout: layout, payload: media)
+    controller.show(layout: layout, content: .media(media))
 
     XCTAssertTrue(controller.panel === panel)
-    XCTAssertEqual(panel.renderedMediaPayload, media)
+    XCTAssertEqual(panel.rendered.content, .media(media))
 
-    controller.show(
-      frame: frame,
-      content: try makeContent(title: "发布 Keep3")
-    )
-
-    XCTAssertEqual(panel.renderedContent.item.title, "发布 Keep3")
+    let focus = try makeContent(title: "发布 Keep3")
+    controller.show(layout: floatingLayout(frame), content: focus)
+    XCTAssertEqual(panel.rendered.content, focus)
   }
 
   func testControllerCanReuseTheSamePanelForCalendar() throws {
@@ -801,7 +724,7 @@ final class TopSurfacePanelTests: XCTestCase {
     defer { controller.remove() }
 
     controller.show(
-      frame: compactFrame,
+      layout: floatingLayout(compactFrame),
       content: try makeContent(title: "写 Keep3")
     )
     let panel = try XCTUnwrap(controller.panel)
@@ -820,11 +743,144 @@ final class TopSurfacePanelTests: XCTestCase {
       obstructionSize: nil
     )
 
-    controller.showCalendar(layout: layout, payload: payload)
+    controller.show(layout: layout, content: .calendar(payload))
 
     XCTAssertTrue(controller.panel === panel)
-    XCTAssertEqual(panel.renderedCalendarPayload, payload)
+    XCTAssertEqual(panel.rendered.content, .calendar(payload))
     XCTAssertEqual(panel.frame, expandedFrame)
+  }
+
+  func testKeyboardSessionConsumesOnlyItsOwnRestoration() {
+    let session = TopSurfaceKeyboardSession()
+    var restored: [String] = []
+    session.begin(restoration: TopSurfaceApplicationRestoration { restored.append("first") })
+    session.begin(restoration: TopSurfaceApplicationRestoration { restored.append("duplicate") })
+    session.finish(restoringApplication: true)?.restoreIfAvailable()
+    session.finish(restoringApplication: true)?.restoreIfAvailable()
+    XCTAssertEqual(restored, ["first"])
+    XCTAssertFalse(session.isActive)
+
+    session.begin(restoration: TopSurfaceApplicationRestoration { restored.append("old") })
+    XCTAssertNil(session.finish(restoringApplication: false))
+    session.begin(restoration: nil)
+    XCTAssertTrue(session.isActive)
+    XCTAssertNil(session.finish(restoringApplication: true))
+    XCTAssertEqual(restored, ["first"])
+  }
+
+  func testFirstPointerExpansionAfterKeyboardDismissalStillAnimates() throws {
+    let layout = floatingLayout(CGRect(x: 100, y: 500, width: 360, height: 216))
+    let panel = TopSurfacePanel(
+      layout: layout, content: try makeContent(title: "写 Keep3", isExpanded: true)
+    )
+    defer { panel.orderOut(nil) }
+    panel.beginKeyboardNavigation(activateApplication: false)
+    panel.update(layout: layout, content: try makeContent(title: "写 Keep3"))
+    XCTAssertEqual(panel.rendered.frameAnimationKind, .none)
+    panel.endKeyboardNavigation()
+
+    let expanded = TopSurfaceContent(
+      item: try FocusItem(title: "写 Keep3"), position: 1, itemCount: 1, isCurrentFocus: true,
+      isExpanded: true,
+      navigationContext: .init(availableComponents: [.priorities], transitionCause: .pointer)
+    )
+    panel.update(layout: layout, content: .focus(expanded))
+    XCTAssertEqual(panel.rendered.frameAnimationKind, .level)
+  }
+
+  func testActionsAreRoutedOnlyToTheDisplayedComponent() throws {
+    var directions: [TopSurfaceBrowseDirection] = []
+    var commands: [MediaSurfaceAction] = []
+    var events: [String] = []
+    let actions = TopSurfaceActions(
+      onDismiss: { events.append("dismiss") },
+      onBrowse: { directions.append($0) },
+      onOpenItem: { events.append("open") },
+      onMediaAction: { commands.append($0) }
+    )
+    let priorities = try makeContent(title: "写 Keep3")
+    let media = TopSurfacePanelContent.media(
+      MediaSurfacePayload(
+        sessionID: "track", contentRevision: 1, isExpanded: false, areControlsEnabled: true
+      )
+    )
+    let calendar = TopSurfacePanelContent.calendar(
+      CalendarSurfacePayload(state: .loading, level: .compact, revision: 1)
+    )
+    for content in [priorities, media, calendar, priorities] {
+      actions.navigate(.previous, in: content)
+      actions.navigate(.next, in: content)
+      actions.openItem(in: content)
+    }
+    XCTAssertEqual(directions, [.previous, .next, .previous, .next])
+    XCTAssertEqual(commands, [.previous, .next])
+    XCTAssertEqual(events, ["open", "dismiss", "dismiss", "dismiss", "open", "dismiss"])
+  }
+
+  func testPanelSwitchesKeyboardTargetsWithoutReplacingTheHost() async throws {
+    var browsed = 0
+    var commands: [MediaSurfaceAction] = []
+    let controller = TopSurfaceController(
+      actions: .init(
+        onBrowse: { _ in browsed += 1 },
+        onMediaAction: { commands.append($0) }
+      ),
+      captureApplicationRestoration: { nil }
+    )
+    defer { controller.remove() }
+    let layout = floatingLayout(CGRect(x: 100, y: 500, width: 360, height: 216))
+    let focus = try makeContent(title: "写 Keep3", isExpanded: true)
+    let media = MediaSurfacePayload(
+      sessionID: "track", contentRevision: 1, isExpanded: true, areControlsEnabled: true
+    )
+    let calendar = CalendarSurfacePayload(state: .loading, level: .expanded, revision: 1)
+    controller.show(layout: layout, content: focus)
+    let panel = try XCTUnwrap(controller.panel)
+    let host = try XCTUnwrap(panel.contentView?.subviews.first)
+    controller.beginKeyboardNavigation()
+    try await waitForKeyboardFocus(panel)
+
+    for content in [focus, .media(media), .calendar(calendar), focus] {
+      controller.show(layout: layout, content: content)
+      panel.contentView?.layoutSubtreeIfNeeded()
+      XCTAssertTrue(panel.contentView?.subviews.first === host)
+      XCTAssertEqual(panel.renderedKeyboardNavigationGuidance, content.keyboardNavigationGuidance)
+      panel.sendEvent(keyDownEvent(keyCode: 124, windowNumber: panel.windowNumber))
+    }
+    XCTAssertEqual(browsed, 2)
+    XCTAssertEqual(commands, [.next])
+  }
+
+  func testSharedPanelLayoutPreservesNotchAndTrackPeek() throws {
+    let display = DisplayDescriptor(
+      frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+      visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944),
+      safeAreaInsets: DisplayInsets(top: 32, left: 0, bottom: 0, right: 0),
+      auxiliaryTopLeftArea: CGRect(x: 0, y: 950, width: 672, height: 32),
+      auxiliaryTopRightArea: CGRect(x: 840, y: 950, width: 672, height: 32)
+    )
+    let metrics = SurfaceMetrics.focus(compactWidth: 330, contentClass: .supportingContent)
+    let focus = try makeContent(title: "写 Keep3")
+    let calendar = TopSurfacePanelContent.calendar(
+      CalendarSurfacePayload(state: .loading, level: .hardware, revision: 1)
+    )
+    let media = TopSurfacePanelContent.media(
+      MediaSurfacePayload(
+        sessionID: "track", contentRevision: 1, isExpanded: false, level: .hardware,
+        areControlsEnabled: true,
+        trackPeek: MediaTrackPeek(direction: .next, title: "Track", artist: nil)
+      )
+    )
+    let compact = focus.layout(on: display, focusMetrics: metrics, keyboardNavigationActive: false)
+    let promoted = calendar.layout(
+      on: display, focusMetrics: metrics, keyboardNavigationActive: true)
+    let peek = media.layout(on: display, focusMetrics: metrics, keyboardNavigationActive: false)
+    XCTAssertEqual(promoted, compact)
+    XCTAssertEqual(peek.panelFrame, compact.panelFrame)
+    XCTAssertEqual(peek.obstructionSize, CGSize(width: 168, height: 32))
+    XCTAssertEqual(peek.surfaceFrameInScreen.maxY, display.frame.maxY)
+    XCTAssertEqual(
+      peek.surfaceFrameInScreen.height, 32 + SurfaceMetrics.mediaQuickPeekAdditionalHeight)
   }
 
   func testActionHandoffEndsKeyboardNavigationWithoutRestoringApplication()
@@ -842,7 +898,7 @@ final class TopSurfacePanelTests: XCTestCase {
     let frame = CGRect(x: 100, y: 500, width: 360, height: 216)
     defer { controller.remove() }
     controller.show(
-      frame: frame,
+      layout: floatingLayout(frame),
       content: try makeContent(title: "写 Keep3", isExpanded: true)
     )
     controller.beginKeyboardNavigation()
@@ -858,10 +914,12 @@ final class TopSurfacePanelTests: XCTestCase {
     XCTAssertEqual(restoreCount, 0)
   }
 
-  func testEscapeRestoresTheCapturedApplicationOnce() throws {
+  func testEscapeRestoresTheCapturedApplicationOnce() async throws {
     var captureCount = 0
     var restoreCount = 0
+    weak var activeController: TopSurfaceController?
     let controller = TopSurfaceController(
+      actions: .init(onDismiss: { activeController?.endKeyboardNavigation() }),
       captureApplicationRestoration: {
         captureCount += 1
         return TopSurfaceApplicationRestoration {
@@ -871,22 +929,47 @@ final class TopSurfacePanelTests: XCTestCase {
     )
     let frame = CGRect(x: 100, y: 500, width: 360, height: 216)
     defer { controller.remove() }
+    activeController = controller
     controller.show(
-      frame: frame,
-      content: try makeContent(title: "写 Keep3", isExpanded: true),
-      onDismiss: {
-        controller.endKeyboardNavigation()
-      }
+      layout: floatingLayout(frame),
+      content: try makeContent(title: "写 Keep3", isExpanded: true)
     )
     controller.beginKeyboardNavigation()
     let panel = try XCTUnwrap(controller.panel)
 
+    try await waitForKeyboardFocus(panel)
     panel.sendEvent(keyDownEvent(keyCode: 53, windowNumber: panel.windowNumber))
-    controller.endKeyboardNavigation()
 
+    XCTAssertFalse(controller.isKeyboardNavigationActive)
+    XCTAssertFalse(panel.canBecomeKey)
     XCTAssertEqual(captureCount, 1)
     XCTAssertEqual(restoreCount, 1)
+    controller.endKeyboardNavigation()
+    XCTAssertEqual(restoreCount, 1)
+  }
+
+  func testLosingKeyWindowEndsNavigationWithoutRestoringTheOldApplication() throws {
+    var restoreCount = 0
+    let controller = TopSurfaceController(
+      captureApplicationRestoration: {
+        TopSurfaceApplicationRestoration { restoreCount += 1 }
+      }
+    )
+    defer { controller.remove() }
+    controller.show(
+      layout: floatingLayout(CGRect(x: 100, y: 500, width: 360, height: 216)),
+      content: try makeContent(title: "写 Keep3", isExpanded: true)
+    )
+    controller.beginKeyboardNavigation()
+    let panel = try XCTUnwrap(controller.panel)
+    XCTAssertTrue(controller.isKeyboardNavigationActive)
+
+    panel.resignKey()
+    XCTAssertFalse(controller.isKeyboardNavigationActive)
     XCTAssertFalse(panel.canBecomeKey)
+    XCTAssertNil(panel.renderedKeyboardNavigationGuidance)
+    controller.remove()
+    XCTAssertEqual(restoreCount, 0)
   }
 
   func testSessionTeardownSafelySkipsUnavailableCapturedApplication() throws {
@@ -903,7 +986,7 @@ final class TopSurfacePanelTests: XCTestCase {
       }
     )
     controller.show(
-      frame: CGRect(x: 100, y: 500, width: 360, height: 216),
+      layout: floatingLayout(CGRect(x: 100, y: 500, width: 360, height: 216)),
       content: try makeContent(title: "写 Keep3", isExpanded: true)
     )
     controller.beginKeyboardNavigation()
@@ -1039,17 +1122,41 @@ final class TopSurfacePanelTests: XCTestCase {
     XCTAssertNotEqual(first.transitionIdentity, second.transitionIdentity)
   }
 
+  private func floatingLayout(_ frame: CGRect) -> SurfaceLayout {
+    SurfaceLayout(
+      panelFrame: frame,
+      surfaceFrameInPanel: CGRect(origin: .zero, size: frame.size),
+      obstructionSize: nil
+    )
+  }
+
   private func makeContent(
     title: String,
     isExpanded: Bool = false
-  ) throws -> TopSurfaceContent {
-    TopSurfaceContent(
-      item: try FocusItem(title: title),
-      position: 1,
-      itemCount: 1,
-      isCurrentFocus: true,
-      isExpanded: isExpanded
+  ) throws -> TopSurfacePanelContent {
+    .focus(
+      TopSurfaceContent(
+        item: try FocusItem(title: title),
+        position: 1,
+        itemCount: 1,
+        isCurrentFocus: true,
+        isExpanded: isExpanded
+      )
     )
+  }
+
+  private func waitForKeyboardFocus(_ panel: TopSurfacePanel) async throws {
+    // AppKit may finish activating the test host on the next run loop.
+    let deadline = ContinuousClock.now + .seconds(1)
+    while !panel.isKeyWindow && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try XCTSkipUnless(
+      NSApp.isActive || panel.isKeyWindow,
+      "WindowServer did not activate the test host"
+    )
+    XCTAssertTrue(panel.isKeyWindow)
+    XCTAssertTrue(panel.firstResponder === panel.contentView)
   }
 
   private func keyDownEvent(

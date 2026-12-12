@@ -4,6 +4,8 @@ import SwiftUI
 struct CalendarSettingsView: View {
   @ObservedObject var preferences: CalendarPreferences
   @ObservedObject var coordinator: CalendarSessionCoordinator
+  let display: DisplayDescriptor?
+  let metrics: SurfaceMetrics
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -12,7 +14,7 @@ struct CalendarSettingsView: View {
       GroupBox("日历事件") {
         VStack(alignment: .leading, spacing: 12) {
           Toggle(
-            "在顶部表面显示即将到来的事件",
+            "在屏幕顶部显示即将开始的日程",
             isOn: Binding(
               get: { preferences.isEnabled },
               set: { isEnabled in
@@ -22,9 +24,11 @@ struct CalendarSettingsView: View {
           )
           .accessibilityIdentifier("settings.calendar.enabled")
 
-          Label(statusMessage, systemImage: statusSymbol)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+          if let statusMessage {
+            Label(statusMessage, systemImage: statusSymbol)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
 
           if coordinator.state == .needsPermission {
             Button("允许访问日历") {
@@ -41,10 +45,11 @@ struct CalendarSettingsView: View {
             }
           }
 
-          Text("Keep3 只读取未来 24 小时内最多 5 个事件的标题与时间；不会读取备注、参与人、位置，也不会上传或持久化日历内容。")
+          Text("仅显示未来 24 小时内最多 5 项日程的标题和时间，不上传或保存。")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
   }
@@ -57,30 +62,14 @@ struct CalendarSettingsView: View {
     )
     let presentation = CalendarSurfacePresentation(payload: payload)
 
-    return VStack(alignment: .leading, spacing: 10) {
-      Text("实时预览")
-        .font(.headline)
+    return SurfacePreviewFrame(display: display, metrics: metrics) { style, size in
       CalendarSurfaceView(
-        payload: payload,
-        presentationStyle: .floatingCapsule,
-        surfaceSize: CGSize(width: 310, height: 44),
-        onActivateSurface: {},
-        onRequestKeyboardNavigation: {},
-        onSurfaceNavigation: { _ in }
+        payload: payload, presentationStyle: style, surfaceSize: size,
+        onActivateSurface: {}, onRequestKeyboardNavigation: {}, onSurfaceNavigation: { _ in }
       )
-      .allowsHitTesting(false)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(
-        "日历胶囊外观预览：\(presentation.accessibilitySummary)"
-      )
-      .accessibilityIdentifier("settings.calendar.preview")
-      Text("实际顶部表面支持纵向手势：显示、展开或切换组件；此处仅展示外观。")
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
-    .padding(18)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 16))
+    .accessibilityLabel("日历外观预览，\(presentation.accessibilitySummary)")
+    .accessibilityIdentifier("settings.calendar.preview")
   }
 
   private var previewState: CalendarSessionState {
@@ -103,30 +92,28 @@ struct CalendarSettingsView: View {
     )
   }
 
-  private var statusMessage: String {
+  private var statusMessage: String? {
     switch coordinator.state {
-    case .disabled:
-      "Calendar 组件已关闭，启动时不会请求权限。"
-    case .needsPermission:
-      "需要你的明确授权后才能读取事件。"
+    case .disabled, .needsPermission:
+      nil
     case .requestingPermission:
-      "正在等待系统日历权限。"
+      "正在等待授权…"
     case .restricted:
       "此 Mac 限制了日历访问。"
     case .denied:
-      "日历权限已关闭，可在系统隐私设置中恢复。"
+      "日历访问未授权。"
     case .loading:
-      "正在读取未来 24 小时的事件。"
+      "正在读取日程…"
     case .content(_, let isRefreshing, let failure):
       if isRefreshing {
-        "正在刷新日历事件。"
+        "正在刷新…"
       } else if failure != nil {
-        "刷新失败，暂时显示本次运行中最近的结果。"
+        "刷新失败，显示上次结果。"
       } else {
-        "Calendar 组件可用。"
+        nil
       }
     case .failed:
-      "暂时无法读取日历，可稍后重试。"
+      "读取失败，请稍后重试。"
     }
   }
 

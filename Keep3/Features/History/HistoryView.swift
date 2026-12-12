@@ -1,10 +1,14 @@
 import SwiftUI
 
 struct HistoryView: View {
+  private static let archiveDate = Date.FormatStyle()
+    .locale(Locale(identifier: "zh-Hans"))
+    .year().month().day().hour().minute()
   @ObservedObject var model: AppModel
+  let onOpenEditor: () -> Void
 
   @State private var selectedArchiveID: UUID?
-  @State private var confirmsDeletion = false
+  @State private var deletionTarget: ArchivedFocusItem?
   @State private var exportDocument: MarkdownDocument?
   @State private var exportFilename = "Keep3-导出.md"
   @State private var isExporting = false
@@ -14,12 +18,58 @@ struct HistoryView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    HSplitView {
-      sidebar
-        .frame(minWidth: 220, idealWidth: 240, maxWidth: 280)
-
-      detail
-        .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        Text("历史记录").font(.title2.weight(.semibold))
+        Spacer()
+        if model.hasPendingInput {
+          Text("草稿不导出").foregroundStyle(.secondary).font(.callout)
+        }
+        Button("导出全部", systemImage: "square.and.arrow.up", action: beginCompleteExport)
+          .disabled(model.state.items.isEmpty && model.state.archivedItems.isEmpty)
+          .help("导出当前重点与历史记录")
+          .accessibilityIdentifier("history.exportAll")
+      }
+      .padding(.horizontal, 24)
+      .padding(.vertical, 16)
+      if let message = exportMessage {
+        Label(message, systemImage: "exclamationmark.triangle")
+          .font(.callout)
+          .foregroundStyle(.red)
+          .accessibilityLabel("导出错误，\(message)")
+          .accessibilityIdentifier("history.exportError")
+          .padding(.bottom, 10)
+          .id(message)
+          .transition(transientMessageTransition)
+      }
+      if let message = model.persistenceMessage, model.hasUnsavedState {
+        Label(message, systemImage: "exclamationmark.triangle")
+          .font(.callout)
+          .padding(.bottom, 10)
+      }
+      if model.state.archivedItems.isEmpty {
+        ContentUnavailableView {
+          Label("还没有归档的重点", systemImage: "archivebox")
+        } actions: {
+          Button("回到重点", action: onOpenEditor)
+            .accessibilityIdentifier("history.backToEditor")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("history.empty")
+      } else {
+        Divider()
+        HSplitView {
+          ScrollView {
+            LazyVStack(spacing: 6) {
+              ForEach(model.state.archivedItems) { item in historyButton(item) }
+            }
+            .padding(12)
+          }
+          .frame(minWidth: 210, idealWidth: 240, maxWidth: 280)
+          detail
+            .frame(minWidth: 430, maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
     }
     .frame(minWidth: 720, minHeight: 520)
     .onAppear(perform: repairSelection)
@@ -37,90 +87,22 @@ struct HistoryView: View {
     .accessibilityIdentifier("history.root")
   }
 
-  private var sidebar: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack {
-        VStack(alignment: .leading, spacing: 4) {
-          Text("历史记录")
-            .font(.title2)
-            .fontWeight(.semibold)
-          Text("不再占据当前注意力的事项")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-
-        Spacer()
-
-        Button("导出全部", systemImage: "square.and.arrow.up") {
-          beginCompleteExport()
-        }
-        .accessibilityIdentifier("history.exportAll")
-      }
-
-      Divider()
-
-      if model.state.archivedItems.isEmpty {
-        ContentUnavailableView {
-          Label("还没有历史记录", systemImage: "archivebox")
-        } description: {
-          Text("归档的事项会按时间保存在这里。")
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else {
-        ScrollView {
-          LazyVStack(spacing: 6) {
-            ForEach(model.state.archivedItems) { archivedItem in
-              historyButton(archivedItem)
-            }
-          }
-        }
-      }
-
-      if let message = exportMessage {
-        Label(message, systemImage: "exclamationmark.triangle")
-          .font(.caption)
-          .foregroundStyle(.red)
-          .accessibilityLabel("导出错误：\(message)")
-          .accessibilityIdentifier("history.exportError")
-          .id(message)
-          .transition(transientMessageTransition)
-      }
-
-      if let message = model.editorMessage {
-        Text(message)
-          .font(.caption)
-          .foregroundStyle(.red)
-          .accessibilityLabel("历史记录错误：\(message)")
-          .id(message)
-          .transition(transientMessageTransition)
-      }
-    }
-    .padding(20)
-  }
-
   @ViewBuilder
   private var detail: some View {
     if let archivedItem = selectedArchivedItem {
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
           VStack(alignment: .leading, spacing: 6) {
-            Text("历史快照")
-              .font(.caption)
-              .foregroundStyle(.secondary)
             Text(archivedItem.item.title)
               .font(.title2)
               .fontWeight(.semibold)
               .textSelection(.enabled)
-            Text(
-              archivedItem.archivedAt,
-              format: .dateTime
-                .year().month().day().hour().minute().second()
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel(
-              "归档时间，\(archivedItem.archivedAt.formatted())"
-            )
+            Text(archivedItem.archivedAt.formatted(Self.archiveDate))
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              .accessibilityLabel(
+                "归档时间，\(archivedItem.archivedAt.formatted(Self.archiveDate))"
+              )
           }
 
           if !archivedItem.item.details.isEmpty {
@@ -160,7 +142,7 @@ struct HistoryView: View {
             Spacer()
 
             Button("永久删除", systemImage: "trash", role: .destructive) {
-              confirmsDeletion = true
+              deletionTarget = archivedItem
             }
             .accessibilityIdentifier("history.delete")
           }
@@ -168,25 +150,20 @@ struct HistoryView: View {
         .padding(28)
       }
       .confirmationDialog(
-        "永久删除“\(archivedItem.item.title)”？",
-        isPresented: $confirmsDeletion
-      ) {
-        Button("永久删除", role: .destructive) {
-          model.removeArchivedItem(id: archivedItem.id)
+        "永久删除“\(deletionTarget?.item.title ?? "")”？",
+        isPresented: Binding(
+          get: { deletionTarget != nil }, set: { if !$0 { deletionTarget = nil } }),
+        titleVisibility: .visible,
+        presenting: deletionTarget
+      ) { target in
+        Button("删除", role: .destructive) {
+          model.removeArchivedItem(id: target.id)
         }
         .accessibilityIdentifier("history.confirmDelete")
         Button("取消", role: .cancel) {}
           .accessibilityIdentifier("history.cancelDelete")
-      } message: {
-        Text("删除后无法恢复。")
       }
       .accessibilityIdentifier("history.detail")
-    } else {
-      ContentUnavailableView {
-        Label("选择一条历史记录", systemImage: "archivebox")
-      } description: {
-        Text("历史快照只能查看、导出或永久删除。")
-      }
     }
   }
 
@@ -205,13 +182,9 @@ struct HistoryView: View {
         Text(archivedItem.item.title)
           .lineLimit(2)
           .frame(maxWidth: .infinity, alignment: .leading)
-        Text(
-          archivedItem.archivedAt,
-          format: .dateTime
-            .year().month().day().hour().minute()
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        Text(archivedItem.archivedAt.formatted(Self.archiveDate))
+          .font(.caption)
+          .foregroundStyle(.secondary)
       }
       .padding(8)
       .contentShape(Rectangle())
@@ -244,11 +217,16 @@ struct HistoryView: View {
     )
     .accessibilityIdentifier("history.item.\(archivedItem.id.uuidString)")
     .accessibilityLabel(
-      "\(archivedItem.item.title)，归档于 \(archivedItem.archivedAt.formatted())"
+      "\(archivedItem.item.title)，归档于 \(archivedItem.archivedAt.formatted(Self.archiveDate))"
     )
   }
 
   private func repairSelection() {
+    if let deletionTarget,
+      !model.state.archivedItems.contains(where: { $0.id == deletionTarget.id })
+    {
+      self.deletionTarget = nil
+    }
     if let selectedArchiveID,
       model.state.archivedItems.contains(where: { $0.id == selectedArchiveID })
     {

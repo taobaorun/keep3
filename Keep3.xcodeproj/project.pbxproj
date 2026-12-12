@@ -28,9 +28,9 @@
 		100000000000000000000014 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000016 /* AppModelTests.swift */; };
 		100000000000000000000015 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000017 /* AppModel.swift */; };
 		100000000000000000000016 /* EditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000018 /* EditorView.swift */; };
-		1000000000000000000000D1 /* EditorGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D1 /* EditorGlass.swift */; };
+		1000000000000000000000D1 /* CardStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D1 /* CardStyle.swift */; };
+		1000000000000000000000E4 /* CardReorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000E4 /* CardReorder.swift */; };
 		1000000000000000000000D3 /* CardDetailsEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D3 /* CardDetailsEditor.swift */; };
-		1000000000000000000000D2 /* EditorGlass.metal in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D2 /* EditorGlass.metal */; };
 		100000000000000000000017 /* ItemEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000019 /* ItemEditorView.swift */; };
 		100000000000000000000018 /* JSONStateStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000020 /* JSONStateStoreTests.swift */; };
 		100000000000000000000019 /* StateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000021 /* StateStore.swift */; };
@@ -185,9 +185,9 @@
 		200000000000000000000016 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		200000000000000000000017 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		200000000000000000000018 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorView.swift; sourceTree = "<group>"; };
-		2000000000000000000000D1 /* EditorGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorGlass.swift; sourceTree = "<group>"; };
+		2000000000000000000000D1 /* CardStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardStyle.swift; sourceTree = "<group>"; };
+		2000000000000000000000E4 /* CardReorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardReorder.swift; sourceTree = "<group>"; };
 		2000000000000000000000D3 /* CardDetailsEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardDetailsEditor.swift; sourceTree = "<group>"; };
-		2000000000000000000000D2 /* EditorGlass.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = EditorGlass.metal; sourceTree = "<group>"; };
 		200000000000000000000019 /* ItemEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemEditorView.swift; sourceTree = "<group>"; };
 		200000000000000000000020 /* JSONStateStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONStateStoreTests.swift; sourceTree = "<group>"; };
 		200000000000000000000021 /* StateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StateStore.swift; sourceTree = "<group>"; };
@@ -522,9 +522,9 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000018 /* EditorView.swift */,
-				2000000000000000000000D1 /* EditorGlass.swift */,
+				2000000000000000000000D1 /* CardStyle.swift */,
+				2000000000000000000000E4 /* CardReorder.swift */,
 				2000000000000000000000D3 /* CardDetailsEditor.swift */,
-				2000000000000000000000D2 /* EditorGlass.metal */,
 				200000000000000000000019 /* ItemEditorView.swift */,
 			);
 			path = Editor;
@@ -843,9 +843,9 @@
 				100000000000000000000013 /* Keep3State.swift in Sources */,
 				100000000000000000000015 /* AppModel.swift in Sources */,
 				100000000000000000000016 /* EditorView.swift in Sources */,
-				1000000000000000000000D1 /* EditorGlass.swift in Sources */,
+				1000000000000000000000D1 /* CardStyle.swift in Sources */,
+				1000000000000000000000E4 /* CardReorder.swift in Sources */,
 				1000000000000000000000D3 /* CardDetailsEditor.swift in Sources */,
-				1000000000000000000000D2 /* EditorGlass.metal in Sources */,
 				100000000000000000000017 /* ItemEditorView.swift in Sources */,
 				100000000000000000000019 /* StateStore.swift in Sources */,
 				100000000000000000000020 /* JSONStateStore.swift in Sources */,

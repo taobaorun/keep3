@@ -205,7 +205,7 @@ struct FloatingCompactTitleLayout: Equatable {
   let surfaceWidth: CGFloat
 
   let horizontalPadding: CGFloat = 16
-  let markerWidth: CGFloat = 15
+  let markerWidth: CGFloat = 34
   let titleSpacing: CGFloat = 8
 
   var titleWidth: CGFloat {
@@ -766,6 +766,7 @@ struct TopSurfaceView: View {
   let onNavigate: (TopSurfaceBrowseDirection) -> Void
   let onOpenItem: () -> Void
   let onOpenKeep3: () -> Void
+  var onHideTitle: () -> Void = {}
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private
@@ -837,7 +838,7 @@ struct TopSurfaceView: View {
 
     return compactButton {
       HStack(spacing: layout.titleSpacing) {
-        focusMarker
+        focusMarker.frame(width: layout.markerWidth)
 
         compactTitleSwitchingSlot { title in
           Text(title)
@@ -863,7 +864,6 @@ struct TopSurfaceView: View {
     return compactButton {
       HStack(spacing: 0) {
         focusMarker
-          .foregroundStyle(.white.opacity(0.78))
           .frame(width: layout.leftWingFrame.width)
 
         Color.clear
@@ -879,6 +879,7 @@ struct TopSurfaceView: View {
             .minimumScaleFactor(0.82)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.trailing, 8)
         .frame(width: layout.rightWingFrame.width)
       }
     }
@@ -959,13 +960,24 @@ struct TopSurfaceView: View {
     HStack(spacing: 8) {
       HStack(spacing: 6) {
         focusMarker
-        Text(content.isCurrentFocus ? "当前重点" : "第 \(content.position) 项重点")
+        Text(content.isCurrentFocus ? "当前重点" : "其他重点")
       }
       .font(.caption.weight(.semibold))
       .foregroundStyle(.white.opacity(0.78))
 
       Spacer(minLength: 8)
 
+      Button(action: onHideTitle) {
+        Image(systemName: "eye.slash")
+          .font(.caption.weight(.medium))
+          .frame(width: 26, height: 20)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(SurfacePressButtonStyle())
+      .foregroundStyle(.white.opacity(0.75))
+      .accessibilityLabel("隐藏重点标题")
+      .accessibilityIdentifier("overlay.hideTitle")
+      .help("隐藏标题")
       Text("\(content.position) / \(content.itemCount)")
         .font(.caption.monospacedDigit().weight(.semibold))
         .foregroundStyle(.white.opacity(0.48))
@@ -1188,25 +1200,21 @@ struct TopSurfaceView: View {
     )
   }
 
-  @ViewBuilder
   private var focusMarker: some View {
-    if content.isCurrentFocus {
-      Capsule()
-        .fill(.white)
-        .frame(width: 15, height: 6)
-        .accessibilityLabel("当前重点")
-    } else {
-      Text("\(content.position)")
-        .font(.caption2.monospacedDigit().weight(.bold))
-        .frame(width: 15, height: 15)
-        .overlay {
-          Capsule().stroke(
-            .white,
-            lineWidth: signatureTransition.usesHighContrastMarkers ? 1.5 : 1
-          )
-        }
-        .accessibilityLabel("次要重点，第 \(content.position) 项")
+    let contrast = signatureTransition.usesHighContrastMarkers
+    let accent = content.scene.color(dark: true, accent: true)
+    return HStack(spacing: 5) {
+      if content.isCurrentFocus {
+        Circle().fill(contrast ? .white : accent).frame(width: 6, height: 6)
+      } else {
+        Circle().strokeBorder(.white, lineWidth: contrast ? 1.5 : 1).frame(width: 6, height: 6)
+      }
+      Text(String(format: "%02d", content.position))
+        .font(.custom("Georgia-Italic", size: 16))
+        .foregroundStyle(.white.opacity(content.isCurrentFocus || contrast ? 1 : 0.8))
     }
+    .fixedSize()
+    .accessibilityHidden(true)
   }
 }
 

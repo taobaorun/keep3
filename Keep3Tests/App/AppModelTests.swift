@@ -4,6 +4,121 @@ import XCTest
 
 @MainActor
 final class AppModelTests: XCTestCase {
+  func testDraftTracksUpdatesAcrossStaleViewSnapshotsWithoutTrimmingWordSeparators() throws {
+    let model = AppModel()
+    let id = try XCTUnwrap(model.addItem(title: "A"))
+    let initial = try XCTUnwrap(model.state.currentFocus)
+    model.updateItem(id: id, title: "A ", details: "", subitems: [])
+    XCTAssertEqual(model.draft(for: initial).title, "A ")
+    XCTAssertEqual(model.state.currentFocus?.title, "A")
+    XCTAssertFalse(model.hasPendingInput)
+    model.updateItem(id: id, title: "A B", details: "最新", subitems: ["正文"])
+    XCTAssertEqual(model.draft(for: initial).title, "A B")
+    XCTAssertEqual(model.draft(for: initial).details, "最新")
+    XCTAssertEqual(model.draft(for: initial).subitems, ["正文"])
+    model.updateItem(id: id, title: "", details: "草稿", subitems: [])
+    XCTAssertEqual(model.draft(for: initial).details, "草稿")
+    XCTAssertEqual(model.state.currentFocus?.details, "最新")
+  }
+
+  func testTypingInTheLastAvailableSlotCannotOrphanTheDraftOnUndo() throws {
+    let model = AppModel()
+    model.addItem(title: "A")
+    model.addItem(title: "B")
+    let third = try XCTUnwrap(model.addItem(title: "C"))
+    model.archiveItem(id: third)
+    let undo = try XCTUnwrap(model.pendingArchiveUndo)
+    model.newItemTitle = "D"
+    XCTAssertNil(model.pendingArchiveUndo)
+    model.undoArchive(operationID: undo.operationID)
+    XCTAssertEqual(model.newItemTitle, "D")
+    XCTAssertEqual(model.state.items.count, 2)
+    XCTAssertTrue(model.hasPendingInput)
+  }
+
+  func testOverLimitDraftSurvivesSelectionAndOnlyCorrectedValuesReachDiskAndSurface() throws {
+    let store = RecordingStateStore(stateToLoad: Keep3State())
+    let model = AppModel(stateStore: store)
+    let first = try XCTUnwrap(model.addItem(title: "一", details: "旧内容"))
+    let second = try XCTUnwrap(model.addItem(title: "二"))
+    let saved = store.savedStates
+    var updates: [Keep3State] = []
+    model.onStateChange = { updates.append($0) }
+    var draft = CardDraft(
+      title: "新标题", details: String(repeating: "新", count: 507), subitems: ["附注"])
+    model.selectItem(id: first)
+    model.updateDraft(draft, for: first)
+    XCTAssertTrue(model.hasPendingInput)
+    model.collapseEditor()
+    model.selectItem(id: second)
+    XCTAssertNil(model.editorMessage)
+    model.selectItem(id: first)
+    XCTAssertEqual(model.editorMessage, "说明超出 7 字，尚未保存。")
+    XCTAssertEqual(model.unsavedCards[first]?.draft, draft)
+    XCTAssertEqual(model.state.currentFocus?.title, "一")
+    XCTAssertEqual(store.savedStates, saved)
+    XCTAssertTrue(updates.isEmpty)
+    draft.details = String(draft.details.prefix(FocusItem.maximumDetailsLength))
+    model.updateDraft(draft, for: first)
+    XCTAssertFalse(model.hasPendingInput)
+    XCTAssertNil(model.editorMessage)
+    XCTAssertEqual(updates, [model.state])
+    XCTAssertEqual(store.savedStates.last?.currentFocus?.details, draft.details)
+    XCTAssertEqual(store.savedStates.last?.currentFocus?.title, draft.title)
+  }
+
+  func testInvalidTitlesAndSubitemsStayWithTheirCardDuringReorder() throws {
+    let model = AppModel()
+    let first = try XCTUnwrap(model.addItem(title: "A"))
+    let second = try XCTUnwrap(model.addItem(title: "B"))
+    model.updateItem(id: first, title: "  ", details: "", subitems: [])
+    let emoji = String(repeating: "👨‍👩‍👧‍👦", count: 121)
+    model.updateItem(id: second, title: "B", details: "", subitems: ["", emoji])
+    model.moveItem(id: second, to: 0)
+    XCTAssertEqual(model.state.currentFocusID, first)
+    XCTAssertEqual(model.scenes[second], .summit)
+    XCTAssertEqual(model.editorMessage, "第 2 条补充说明超出 1 字，尚未保存。")
+    model.selectItem(id: first)
+    XCTAssertEqual(model.editorMessage, "标题不能为空，尚未保存。")
+    model.updateItem(id: first, title: " " + String(emoji.prefix(61)), details: "", subitems: [])
+    XCTAssertEqual(model.editorMessage, "标题超出 1 字，尚未保存。")
+    model.updateItem(id: second, title: "B", details: "", subitems: ["已修正"])
+    XCTAssertNil(model.unsavedCards[second])
+    model.updateItem(id: first, title: "A", details: "", subitems: [])
+    XCTAssertFalse(model.hasPendingInput)
+    model.newItemTitle = "未提交的重点"
+    XCTAssertTrue(model.hasPendingInput)
+  }
+
+  func testFailedSaveCanBeRetriedWithoutAnotherEdit() {
+    let store = RecordingStateStore(stateToLoad: Keep3State())
+    let model = AppModel(stateStore: store)
+    store.shouldFailSave = true
+    model.addItem(title: "重点")
+    XCTAssertTrue(model.hasUnsavedState)
+    XCTAssertTrue(model.canRetrySave)
+    store.shouldFailSave = false
+    model.retrySave()
+    model.retrySave()
+    XCTAssertEqual(store.savedStates, [model.state])
+    XCTAssertFalse(model.hasUnsavedState)
+    XCTAssertNil(model.persistenceMessage)
+  }
+
+  func testArchiveCannotSilentlyReplaceAnOversizedDraftWithAnOlderSnapshot() throws {
+    let model = AppModel()
+    let id = try XCTUnwrap(model.addItem(title: "提案", details: "上一版"))
+    let next = try XCTUnwrap(model.addItem(title: "样册"))
+    let before = model.state
+    model.selectItem(id: id)
+    model.updateItem(id: id, title: "提案", details: String(repeating: "字", count: 507), subitems: [])
+    model.selectItem(id: next)
+    model.selectItem(id: id)
+    model.archiveItem(id: id)
+    XCTAssertEqual(model.state, before)
+    XCTAssertNil(model.pendingArchiveUndo)
+  }
+
   func testAddingThreeItemsSelectsNewestForEditingAndKeepsFirstCurrent() throws {
     let model = AppModel()
 
@@ -66,26 +181,82 @@ final class AppModelTests: XCTestCase {
     XCTAssertNotNil(model.editorMessage)
   }
 
-  func testSelectingCurrentFocusPublishesTopSurfaceState() throws {
+  func testDraggingToFirstPublishesTopSurfaceState() throws {
     let model = AppModel()
     _ = model.addItem(title: "一")
     let secondID = try XCTUnwrap(model.addItem(title: "二"))
     var observedTitles: [String?] = []
     model.onStateChange = { observedTitles.append($0.currentFocus?.title) }
 
-    model.setCurrentFocus(id: secondID)
+    model.moveItem(id: secondID, to: 0)
 
     XCTAssertEqual(model.state.currentFocusID, secondID)
+    XCTAssertEqual(model.state.items.map(\.title), ["二", "一"])
     XCTAssertEqual(observedTitles, ["二"])
   }
 
-  func testRemovingCurrentFocusSelectsFirstRemainingForFocusAndEditing() throws {
+  func testMovingFirstDownCannotPromoteAnInvalidDraft() throws {
+    let model = AppModel()
+    let first = try XCTUnwrap(model.addItem(title: "A"))
+    let second = try XCTUnwrap(model.addItem(title: "B"))
+    let third = try XCTUnwrap(model.addItem(title: "C"))
+    let initial = model.state
+    model.updateItem(id: second, title: "", details: "未完成", subitems: [])
+    model.selectItem(id: third)
+    XCTAssertEqual(model.draftBlockingMove(id: first, to: 2), second)
+    XCTAssertEqual(model.draftBlockingMove(id: second, to: 0), second)
+    XCTAssertNil(model.draftBlockingMove(id: third, to: 1))
+    model.moveItem(id: first, to: 2)
+    XCTAssertEqual(model.state, initial)
+    XCTAssertEqual(model.selectedItemID, second)
+    XCTAssertEqual(model.unsavedCards[second]?.draft.details, "未完成")
+    model.updateItem(id: second, title: "B", details: "完成", subitems: [])
+    model.moveItem(id: first, to: 2)
+    XCTAssertEqual(model.state.currentFocusID, second)
+    XCTAssertEqual(model.state.items.map(\.id), [second, third, first])
+  }
+
+  func testPullingAFoldedCardPreservesEditingAndUndoRestoresItsPlace() throws {
+    let model = AppModel()
+    let first = try XCTUnwrap(model.addItem(title: "春"))
+    let second = try XCTUnwrap(model.addItem(title: "夏"))
+    let third = try XCTUnwrap(model.addItem(title: "秋"))
+    model.archiveItem(id: first)
+    XCTAssertEqual(model.state.currentFocusID, second)
+    XCTAssertEqual(model.selectedItemID, third)
+    let undo = try XCTUnwrap(model.pendingArchiveUndo)
+    model.undoArchive(operationID: undo.operationID)
+    XCTAssertEqual(model.state.items.map(\.id), [first, second, third])
+    XCTAssertEqual(model.selectedItemID, third)
+    XCTAssertEqual(model.state.currentFocusID, first)
+    model.collapseEditor()
+    model.archiveItem(id: second)
+    XCTAssertNil(model.selectedItemID)
+    model.undoArchive(operationID: try XCTUnwrap(model.pendingArchiveUndo?.operationID))
+    XCTAssertNil(model.selectedItemID)
+  }
+
+  func testDeletingHistoryCannotRemoveAnActiveCardAndInvalidatesMatchingUndo() throws {
+    let model = AppModel()
+    let id = try XCTUnwrap(model.addItem(title: "保留"))
+    model.removeArchivedItem(id: id)
+    XCTAssertEqual(model.state.currentFocusID, id)
+    model.archiveItem(id: id)
+    let undo = try XCTUnwrap(model.pendingArchiveUndo)
+    model.removeArchivedItem(id: id)
+    XCTAssertNil(model.pendingArchiveUndo)
+    model.undoArchive(operationID: undo.operationID)
+    XCTAssertTrue(model.state.items.isEmpty)
+    XCTAssertTrue(model.state.archivedItems.isEmpty)
+  }
+
+  func testArchivingExpandedFirstCardSelectsFirstRemainingForEditing() throws {
     let model = AppModel()
     let firstID = try XCTUnwrap(model.addItem(title: "一"))
     let secondID = try XCTUnwrap(model.addItem(title: "二"))
-    model.setCurrentFocus(id: secondID)
+    model.moveItem(id: secondID, to: 0)
 
-    model.removeItem(id: secondID)
+    model.archiveItem(id: secondID)
 
     XCTAssertEqual(model.state.items.map(\.id), [firstID])
     XCTAssertEqual(model.state.currentFocusID, firstID)
@@ -97,7 +268,7 @@ final class AppModelTests: XCTestCase {
     let model = AppModel(now: { archivedAt })
     let firstID = try XCTUnwrap(model.addItem(title: "一"))
     let secondID = try XCTUnwrap(model.addItem(title: "二"))
-    model.setCurrentFocus(id: secondID)
+    model.moveItem(id: secondID, to: 0)
 
     model.archiveItem(id: secondID)
 
@@ -113,14 +284,15 @@ final class AppModelTests: XCTestCase {
     let firstID = try XCTUnwrap(model.addItem(title: "一"))
     let secondID = try XCTUnwrap(model.addItem(title: "二"))
     _ = try XCTUnwrap(model.addItem(title: "三"))
-    model.setCurrentFocus(id: secondID)
+    model.selectItem(id: secondID)
+    model.moveItem(id: secondID, to: 0)
     model.archiveItem(id: secondID)
     let operationID = try XCTUnwrap(model.pendingArchiveUndo?.operationID)
 
     model.undoArchive(operationID: operationID)
 
-    XCTAssertEqual(model.state.items.map(\.title), ["一", "二", "三"])
-    XCTAssertEqual(model.state.items[1].id, secondID)
+    XCTAssertEqual(model.state.items.map(\.title), ["二", "一", "三"])
+    XCTAssertEqual(model.state.items[0].id, secondID)
     XCTAssertEqual(model.state.currentFocusID, secondID)
     XCTAssertEqual(model.selectedItemID, secondID)
     XCTAssertTrue(model.state.archivedItems.isEmpty)
@@ -130,7 +302,7 @@ final class AppModelTests: XCTestCase {
     model.undoArchive(operationID: operationID)
     XCTAssertEqual(model.state, restoredState)
     XCTAssertEqual(model.editorMessage, "这次归档已无法撤销。")
-    XCTAssertEqual(model.state.items.first?.id, firstID)
+    XCTAssertEqual(model.state.items[1].id, firstID)
   }
 
   func testAnotherContentMutationInvalidatesArchiveUndo() throws {
@@ -264,16 +436,81 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.state.currentFocusID, active.id)
   }
 
-  func testReorderingChangesDisplayOrderWithoutChangingCurrentFocus() throws {
-    let model = AppModel()
-    let firstID = try XCTUnwrap(model.addItem(title: "一"))
-    _ = model.addItem(title: "二")
-    let thirdID = try XCTUnwrap(model.addItem(title: "三"))
+  func testReorderCommitsOneSnapshotAndOnlyReturnsToFocusWhenFirstChanges() throws {
+    let store = RecordingStateStore(stateToLoad: Keep3State())
+    let model = AppModel(stateStore: store)
+    let first = try XCTUnwrap(model.addItem(title: "一"))
+    let second = try XCTUnwrap(model.addItem(title: "二"))
+    let third = try XCTUnwrap(model.addItem(title: "三"))
+    model.selectItem(id: second)
+    var returns = 0
+    var snapshots: [Keep3State] = []
+    model.surfaceSelected(.media)
+    model.onShowPriorities = { returns += 1 }
+    model.onStateChange = { snapshots.append($0) }
+    model.moveItem(id: third, to: 1)
+    XCTAssertEqual(model.state.currentFocusID, first)
+    XCTAssertEqual(returns, 0)
+    model.moveItem(id: third, to: 0)
+    XCTAssertEqual(model.state.items.map(\.id), [third, first, second])
+    XCTAssertEqual(model.state.currentFocusID, third)
+    XCTAssertEqual(model.selectedItemID, second)
+    XCTAssertEqual(returns, 1)
+    XCTAssertEqual(snapshots.count, 2)
+    XCTAssertEqual(Array(store.savedStates.suffix(2)), snapshots)
+    model.moveItem(id: third, to: 0)
+    XCTAssertEqual(returns, 1)
+    XCTAssertEqual(snapshots.count, 2)
+    XCTAssertEqual(store.savedStates.count, 5)
+  }
 
-    model.moveItem(id: thirdID, to: 0)
+  func testRejectedAndUnchangedEditsPreserveUndoAndSkipAutosave() throws {
+    let store = RecordingStateStore(stateToLoad: Keep3State())
+    let model = AppModel(stateStore: store)
+    let first = try XCTUnwrap(model.addItem(title: "一"))
+    let second = try XCTUnwrap(model.addItem(title: "二"))
+    model.archiveItem(id: second)
+    let undo = try XCTUnwrap(model.pendingArchiveUndo)
+    let saved = store.savedStates
+    var changes: [Keep3State] = []
+    model.onStateChange = { changes.append($0) }
 
-    XCTAssertEqual(model.state.items.map(\.title), ["三", "一", "二"])
-    XCTAssertEqual(model.state.currentFocusID, firstID)
+    model.collapseEditor()
+    model.moveItem(id: second, to: 0)
+    XCTAssertNil(model.selectedItemID)
+    XCTAssertNotNil(model.editorMessage)
+    model.selectItem(id: first)
+    XCTAssertEqual(model.selectedItemID, first)
+    XCTAssertNil(model.editorMessage)
+    model.updateItem(id: first, title: " ", details: "", subitems: [])
+    XCTAssertNotNil(model.editorMessage)
+    model.updateItem(id: first, title: " 一 ", details: "", subitems: [])
+    model.moveItem(id: first, to: 0)
+
+    XCTAssertNil(model.editorMessage)
+    XCTAssertEqual(model.pendingArchiveUndo, undo)
+    XCTAssertTrue(changes.isEmpty)
+    XCTAssertEqual(store.savedStates, saved)
+  }
+
+  func testFailedSaveRetainsEditsAndNextChangeSavesTheCompleteState() throws {
+    let store = RecordingStateStore(stateToLoad: Keep3State())
+    store.shouldFailSave = true
+    let model = AppModel(stateStore: store)
+    var changes: [Keep3State] = []
+    model.onStateChange = { changes.append($0) }
+    let id = try XCTUnwrap(model.addItem(title: "一"))
+    XCTAssertNotNil(model.persistenceMessage)
+    XCTAssertEqual(changes, [model.state])
+    XCTAssertEqual(model.selectedItemID, id)
+
+    store.shouldFailSave = false
+    _ = try XCTUnwrap(model.addItem(title: "二"))
+    XCTAssertNil(model.persistenceMessage)
+    XCTAssertEqual(changes.count, 2)
+    XCTAssertEqual(changes.last, model.state)
+    XCTAssertEqual(store.savedStates, [model.state])
+    XCTAssertEqual(store.savedStates.first?.items.map(\.title), ["一", "二"])
   }
 
   func testStoreLoadsAtInitializationAndAutosavesValidChanges() throws {
@@ -293,6 +530,7 @@ final class AppModelTests: XCTestCase {
 
 private final class RecordingStateStore: StateStore {
   let stateToLoad: Keep3State
+  var shouldFailSave = false
   private(set) var savedStates: [Keep3State] = []
 
   init(stateToLoad: Keep3State) {
@@ -304,6 +542,7 @@ private final class RecordingStateStore: StateStore {
   }
 
   func save(_ state: Keep3State) throws {
+    if shouldFailSave { throw CocoaError(.fileWriteUnknown) }
     savedStates.append(state)
   }
 }

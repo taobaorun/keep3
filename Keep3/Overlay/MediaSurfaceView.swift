@@ -195,6 +195,7 @@ struct MediaSurfaceView: View {
   let presentationStyle: TopSurfacePresentationStyle
   let surfaceSize: CGSize
   let onAction: (MediaSurfaceAction) -> Void
+  var onShowPriorities: () -> Void = {}
   let onActivateSurface: () -> Void
   let onRequestKeyboardNavigation: () -> Void
   let onSurfaceNavigation: (SurfaceGestureIntent) -> Void
@@ -883,9 +884,24 @@ struct MediaSurfaceView: View {
       actionSlot(
         presentation.primaryActions.contains(.next) ? .next : nil
       )
-      Color.clear
-        .frame(maxWidth: .infinity)
-        .accessibilityHidden(true)
+      Group {
+        if payload.navigationContext.availableComponents.contains(.priorities) {
+          Button(action: onShowPriorities) {
+            Text("回到重点")
+              .font(.caption.weight(.medium))
+              .lineLimit(1)
+              .padding(.horizontal, 7)
+              .frame(height: 28)
+              .background(.white.opacity(0.12), in: Capsule())
+          }
+          .buttonStyle(SurfacePressButtonStyle())
+          .help("回到当前重点，继续保留播放器")
+          .accessibilityIdentifier("media.returnToFocus")
+        } else {
+          Color.clear.accessibilityHidden(true)
+        }
+      }
+      .frame(maxWidth: .infinity)
     }
     .frame(height: 32)
   }

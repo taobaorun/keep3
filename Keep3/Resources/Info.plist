@@ -21,9 +21,9 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Keep3 uses Automation only after you explicitly enable provider enhancements.</string>
+	<string>仅在你启用增强播放控制后，Keep3 才会请求自动化权限来操作播放器。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Keep3 shows your upcoming calendar events only after you enable Calendar in Settings.</string>
+	<string>启用日历后，Keep3 会在本机显示未来 24 小时内的日程标题和时间。</string>
 	<key>SUAllowsAutomaticUpdates</key>
 	<true/>
 	<key>SUAutomaticallyUpdate</key>

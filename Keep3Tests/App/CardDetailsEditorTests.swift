@@ -102,6 +102,21 @@ final class CardDetailsEditorTests: XCTestCase {
     XCTAssertEqual(view.string, "1. 说明\n2. 继续写")
   }
 
+  func testSwitchingAppearanceRepaintsBodyWhilePreservingSelection() throws {
+    let view = editor("1. 交付提案")
+    let selection = NSRange(location: 3, length: 2)
+    view.setSelectedRange(selection)
+    let storage = try XCTUnwrap(view.textStorage)
+    view.onEdit = { _ in XCTFail("Changing appearance must not edit the draft") }
+    for dark in [true, false, true] {
+      view.display(view.string, accent: .systemIndigo, highContrast: false, dark: dark)
+      let color = try XCTUnwrap(
+        storage.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor)
+      XCTAssertEqual(color, (dark ? NSColor.white : .black).withAlphaComponent(0.88))
+      XCTAssertEqual(view.selectedRange(), selection)
+    }
+  }
+
   func testMarkedTextSurvivesModelUpdatesAndOnlyCommittedTextIsSaved() {
     let view = editor("1. ")
     var committed: [String] = []

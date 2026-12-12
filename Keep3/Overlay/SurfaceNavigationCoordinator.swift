@@ -9,6 +9,7 @@ final class SurfaceNavigationCoordinator {
   private var selectedComponent: SurfaceComponentID = .priorities
   private var selectionSource: SurfaceSelectionSource = .fallback
   private var level: SurfaceLevel = .hardware
+  private var focusRestingLevel: SurfaceLevel
   private var isHovering = false
   private var isHoverPreviewed = false
   private var mediaSessionID: String?
@@ -35,6 +36,7 @@ final class SurfaceNavigationCoordinator {
   }
 
   init(
+    showsFocusTitle: Bool = true,
     orderedComponents: [SurfaceComponentDescriptor] =
       SurfaceComponentDescriptor.initialOrder,
     onStateChange: @escaping (SurfaceNavigationState) -> Void = { _ in }
@@ -48,6 +50,7 @@ final class SurfaceNavigationCoordinator {
       "Priorities are the required fallback component"
     )
     self.orderedComponents = orderedComponents
+    focusRestingLevel = showsFocusTitle ? .compact : .hardware
     self.onStateChange = onStateChange
     availability = Dictionary(
       uniqueKeysWithValues: orderedComponents.map { ($0.id, false) }
@@ -67,6 +70,9 @@ final class SurfaceNavigationCoordinator {
     }
     availability[component] = isAvailable
     transitionCause = .availability
+    if component == .priorities, selectedComponent == .priorities, isAvailable, level != .expanded {
+      level = focusRestingLevel
+    }
 
     guard !self.isAvailable(selectedComponent) else {
       publish()
@@ -84,6 +90,36 @@ final class SurfaceNavigationCoordinator {
     transitionCause = .gesture
     recordManualMediaSelection()
     publish()
+  }
+
+  private var restingLevel: SurfaceLevel {
+    guard selectedComponent == .priorities else { return .compact }
+    return isAvailable(.priorities) ? focusRestingLevel : .hardware
+  }
+
+  func setShowsFocusTitle(_ visible: Bool) {
+    let target: SurfaceLevel = visible ? .compact : .hardware
+    guard focusRestingLevel != target else { return }
+    focusRestingLevel = target
+    guard selectedComponent == .priorities, isAvailable(.priorities) else { return }
+    isHoverPreviewed = false
+    setLevel(target, cause: .gesture)
+  }
+
+  // A deliberate return is one navigation event, even with Calendar between components.
+  func returnToPriorities() {
+    guard isAvailable(.priorities) else { return }
+    selectedComponent = .priorities
+    selectionSource = .manual
+    recordManualMediaSelection()
+    isHoverPreviewed = false
+    level = .compact
+    transitionCause = .gesture
+    publish()
+  }
+
+  func dismissExpansion() {
+    setLevel(restingLevel, cause: .keyboard)
   }
 
   func navigate(_ direction: SurfaceNavigationDirection) {
@@ -125,6 +161,7 @@ final class SurfaceNavigationCoordinator {
       return
     }
     self.level = level
+    isHoverPreviewed = false
     transitionCause = cause
     publish()
   }
@@ -135,7 +172,7 @@ final class SurfaceNavigationCoordinator {
 
     if !isHovering, level == .expanded {
       isHoverPreviewed = false
-      level = .compact
+      level = restingLevel
       transitionCause = .pointer
       publish()
       return
@@ -278,7 +315,7 @@ final class SurfaceNavigationCoordinator {
     selectionSource = .mediaExit
     transitionCause = .mediaExit
     isHoverPreviewed = false
-    level = .compact
+    level = restingLevel
     publish()
   }
 
@@ -311,6 +348,11 @@ final class SurfaceNavigationCoordinator {
 
   private func selectFallback(after component: SurfaceComponentID) {
     selectedComponent = firstAvailableComponent(after: component) ?? .priorities
+    if selectedComponent == .priorities {
+      isHoverPreviewed = false
+      level = restingLevel
+      if !isAvailable(.priorities) { isHovering = false }
+    }
     selectionSource = .fallback
     transitionCause = .availability
     publish()

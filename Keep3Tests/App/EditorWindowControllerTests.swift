@@ -6,6 +6,14 @@ import XCTest
 
 @MainActor
 final class EditorWindowControllerTests: XCTestCase {
+  func testFirstCardAndTheTwoSlotEditorUseAllAvailableHeight() {
+    let first = CardLayout(height: 375, expanded: 0, slots: 1)
+    XCTAssertEqual(first.height(at: 0), 375)
+    let singleItem = CardLayout(height: 375, expanded: 0, slots: 2)
+    XCTAssertEqual(singleItem.height(at: 0) + CardLayout.spacing + singleItem.height(at: 1), 375)
+    XCTAssertGreaterThan(singleItem.height(at: 0), singleItem.height(at: 1))
+  }
+
   func testEditorUsesTheCardRootAndKeepsTheSameWindow() throws {
     let (preferences, defaults, suiteName) = makePreferences()
     defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -71,20 +79,148 @@ final class EditorWindowControllerTests: XCTestCase {
     XCTAssertTrue(controller.historyWindow.isVisible)
   }
 
-  func testCardLayoutAccountsForExpandedHeightWhenReordering() {
-    for expanded in [0, 1, 2, nil] {
-      let layout = CardLayout(height: 390, expanded: expanded)
-      var top: CGFloat = 0
-      for index in 0..<3 {
-        let height = layout.height(at: index)
-        XCTAssertEqual(layout.destination(y: top + height / 2, count: 3), index)
-        XCTAssertEqual(layout.destination(y: layout.handleCenter(at: index), count: 3), index)
-        top += height + CardLayout.spacing
+  func testCardStaysAboveItsNeighbourUntilTheShadowSettles() throws {
+    // Overlap a folded blue card and an expanded red one. Sample their centre
+    // and the white space just outside the cards, independently of blur radius.
+    func render(lift: Double) throws -> (blueInFront: Bool, shadow: CGFloat) {
+      let scene = ZStack {
+        Color.white
+        CardArtwork.shape.fill(.red)
+          .frame(width: 180, height: 64)
+          .modifier(CardLift(progress: 0, expanded: true))
+        CardArtwork.shape.fill(.blue)
+          .frame(width: 180, height: 64)
+          .modifier(CardLift(progress: lift, expanded: false))
       }
-      XCTAssertEqual(top - CardLayout.spacing, 390, accuracy: 0.01)
-      XCTAssertEqual(layout.destination(y: -40, count: 3), 0)
-      XCTAssertEqual(layout.destination(y: 440, count: 2), 1)
+      .frame(width: 240, height: 120)
+      .environment(\.colorScheme, .light)
+      let renderer = ImageRenderer(content: scene)
+      let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+      func sample(_ y: Int) throws -> NSColor {
+        try XCTUnwrap(bitmap.colorAt(x: 120, y: y)?.usingColorSpace(.sRGB))
+      }
+      let centre = try sample(60)
+      let shadow = try 1 - min(sample(22).redComponent, sample(98).redComponent)
+      return (centre.blueComponent > centre.redComponent, shadow)
     }
+
+    let lifted = try render(lift: 1)
+    let landing = try render(lift: 0.5)
+    let resting = try render(lift: 0)
+    XCTAssertTrue(lifted.blueInFront)
+    XCTAssertTrue(landing.blueInFront)
+    XCTAssertFalse(resting.blueInFront)
+    XCTAssertGreaterThan(lifted.shadow, landing.shadow)
+    XCTAssertGreaterThan(landing.shadow, resting.shadow)
+    XCTAssertEqual(resting.shadow, 0, accuracy: 0.01)
+  }
+
+  func testReorderPreviewsEveryDestinationWithoutMovingTheNewItemRow() {
+    for count in [2, 3] {
+      for expanded in [0, 1, 2, nil] where expanded == nil || (expanded ?? 0) < count {
+        let layout = CardLayout(height: 390, expanded: expanded)
+        for source in 0..<count {
+          for target in 0..<count {
+            var drag = CardReorder(id: UUID(), source: source, count: count, layout: layout)
+            let delta = layout.landingOffset(from: source, to: target)
+            drag.track(delta)
+            XCTAssertEqual(drag.destination, target)
+            var indices = Array(0..<count)
+            indices.insert(indices.remove(at: source), at: target)
+            var y: CGFloat = 0
+            for index in indices {
+              let actual = layout.top(at: index) + drag.displacement(at: index)
+              XCTAssertEqual(actual, y, accuracy: 0.01)
+              y += layout.height(at: index) + CardLayout.spacing
+            }
+            XCTAssertEqual(drag.displacement(at: count), 0)
+          }
+        }
+      }
+    }
+  }
+
+  func testReorderFollowsThePointerAndDoesNotChatterAroundTheBoundary() {
+    let layout = CardLayout(height: 390, expanded: 0)
+    var drag = CardReorder(id: UUID(), source: 0, count: 3, layout: layout)
+    let half = (layout.height(at: 1) + CardLayout.spacing) / 2
+    XCTAssertFalse(drag.track(half - 1))
+    XCTAssertEqual(drag.offset, half - 1)
+    XCTAssertTrue(drag.track(half + 8))
+    XCTAssertEqual(drag.destination, 1)
+    XCTAssertFalse(drag.track(half - 1))
+    XCTAssertEqual(drag.destination, 1)
+    XCTAssertTrue(drag.track(half - 8))
+    XCTAssertEqual(drag.destination, 0)
+    XCTAssertTrue(drag.track(1000))
+    XCTAssertEqual(drag.destination, 2)
+    XCTAssertLessThan(drag.offset - layout.landingOffset(from: 0, to: 2), 12)
+    XCTAssertTrue(drag.track(-1000))
+    XCTAssertGreaterThan(drag.offset, -12)
+  }
+
+  func testPullThresholdIsBoundedReversibleAndSymmetric() {
+    for width: CGFloat in [480, 676, 1600] {
+      for direction: CGFloat in [-1, 1] {
+        var pull = CardPull(id: UUID(), source: 0, width: width)
+        XCTAssertEqual(pull.threshold, max(132, min(width / 4, 220)))
+        let atLimit = direction * pull.threshold
+        XCTAssertFalse(pull.track(atLimit * 0.8))
+        XCTAssertFalse(pull.shouldArchive(onRelease: atLimit * 1.1))
+        XCTAssertTrue(pull.track(atLimit))
+        XCTAssertTrue(pull.ready)
+        XCTAssertTrue(pull.shouldArchive(onRelease: atLimit))
+        XCTAssertEqual(pull.direction, direction)
+        XCTAssertFalse(pull.shouldArchive(onRelease: -atLimit))
+        XCTAssertFalse(pull.track(atLimit * 1.1))
+        XCTAssertFalse(pull.shouldArchive(onRelease: atLimit * 0.8))
+        XCTAssertFalse(pull.track(0))
+        XCTAssertFalse(pull.ready)
+        XCTAssertFalse(pull.shouldArchive(onRelease: 0))
+        XCTAssertFalse(pull.track(atLimit))
+        XCTAssertTrue(pull.shouldArchive(onRelease: atLimit))
+      }
+    }
+  }
+
+  func testWholeGestureLocksAxisAndEscapeCancelsAnArmedPull() throws {
+    XCTAssertNil(CardDragAxis.lock(for: CGSize(width: 4, height: 3)))
+    XCTAssertNil(CardDragAxis.lock(for: CGSize(width: 8, height: 8)))
+    XCTAssertEqual(CardDragAxis.lock(for: CGSize(width: -22, height: 19)), .vertical)
+    XCTAssertEqual(CardDragAxis.lock(for: CGSize(width: 12, height: -5)), .horizontal)
+    let handle = CardDragHandle.HandleView()
+    var axes: [CardDragAxis] = []
+    var releases: [CGFloat] = []
+    var cancelled = 0
+    handle.onChange = { change in
+      switch change {
+      case .move(let axis, _): axes.append(axis)
+      case .release(_, let offset): releases.append(offset)
+      case .cancel: cancelled += 1
+      case .click: XCTFail("A drag must not toggle the editor")
+      }
+    }
+    func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+      try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+          timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    handle.mouseDown(with: try event(.leftMouseDown, 300, 250))
+    handle.mouseDragged(with: try event(.leftMouseDragged, 290, 249))
+    handle.mouseDragged(with: try event(.leftMouseDragged, 100, 10))
+    handle.mouseUp(with: try event(.leftMouseUp, 100, 10))
+    handle.mouseDown(with: try event(.leftMouseDown, 30, 250))
+    handle.mouseDragged(with: try event(.leftMouseDragged, 31, 230))
+    handle.mouseDragged(with: try event(.leftMouseDragged, 450, 168))
+    handle.mouseUp(with: try event(.leftMouseUp, 450, 168))
+    handle.mouseDown(with: try event(.leftMouseDown, 40, 140))
+    handle.mouseDragged(with: try event(.leftMouseDragged, 370, 120))
+    handle.cancelOperation(nil)
+    handle.mouseUp(with: try event(.leftMouseUp, 370, 120))
+    XCTAssertEqual(axes, [.horizontal, .horizontal, .vertical, .vertical, .horizontal])
+    XCTAssertEqual(releases, [-200, 82])
+    XCTAssertEqual(cancelled, 1)
   }
 
   func testRankHandleTracksWindowCoordinatesAndCancelsWithoutMoving() throws {
@@ -94,10 +230,12 @@ final class EditorWindowControllerTests: XCTestCase {
     var clicks = 0
     handle.onChange = { event in
       switch event {
-      case .release(let offset):
-        targets.append(layout.destination(y: layout.handleCenter(at: 1) + offset, count: 3))
+      case .release(.vertical, let offset):
+        var drag = CardReorder(id: UUID(), source: 1, count: 3, layout: layout)
+        drag.track(offset)
+        targets.append(drag.destination)
       case .click: clicks += 1
-      case .move, .cancel: break
+      case .move, .release(.horizontal, _), .cancel: break
       }
     }
     func mouse(_ type: NSEvent.EventType, _ y: CGFloat) throws -> NSEvent {
@@ -131,10 +269,10 @@ final class EditorWindowControllerTests: XCTestCase {
     model.moveItem(id: third, to: 0)
     scenes.update(model.state.items.map(\.id))
     XCTAssertEqual(scenes[third], .forest)
-    XCTAssertEqual(model.state.currentFocusID, first)
+    XCTAssertEqual(model.state.currentFocusID, third)
     model.collapseEditor()
     XCTAssertNil(model.selectedItemID)
-    XCTAssertEqual(model.state.currentFocusID, first)
+    XCTAssertEqual(model.state.currentFocusID, third)
     model.selectItem(id: second)
     model.archiveItem(id: second)
     scenes.update(model.state.items.map(\.id))

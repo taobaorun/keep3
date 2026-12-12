@@ -54,352 +54,192 @@ enum SurfaceFrameAnimationKind: Equatable, Sendable {
   }
 }
 
-struct SurfaceFrameAnimationContext: Equatable, Sendable {
-  let component: SurfaceComponentID
-  let level: SurfaceLevel
-  let transitionCause: SurfaceTransitionCause
-  let focusContentClass: FocusExpandedContentClass?
-  let mediaTrackChangeDirection: MediaTrackDirection?
-  let mediaTrackPeek: MediaTrackPeek?
-}
+enum TopSurfacePanelContent: Equatable {
+  case focus(TopSurfaceContent)
+  case media(MediaSurfacePayload)
+  case calendar(CalendarSurfacePayload)
 
-struct SurfaceFrameAnimationPolicy {
-  static func resolve(
-    previous: SurfaceFrameAnimationContext?,
-    next: SurfaceFrameAnimationContext,
-    previousKeyboardNavigationActive: Bool,
-    keyboardNavigationActive: Bool
-  ) -> SurfaceFrameAnimationKind {
-    guard let previous, !previousKeyboardNavigationActive,
-      !keyboardNavigationActive
-    else {
-      return .none
+  var level: SurfaceLevel {
+    switch self {
+    case .focus(let content): content.level
+    case .media(let payload): payload.level
+    case .calendar(let payload): payload.level
     }
-    if [.pointer, .gesture].contains(next.transitionCause),
-      previous.level != next.level || previous.component != next.component
+  }
+
+  private var component: SurfaceComponentID {
+    switch self {
+    case .focus: .priorities
+    case .media: .media
+    case .calendar: .calendar
+    }
+  }
+
+  private var transitionCause: SurfaceTransitionCause {
+    switch self {
+    case .focus(let content): content.navigationContext.transitionCause
+    case .media(let payload): payload.navigationContext.transitionCause
+    case .calendar(let payload): payload.navigationContext.transitionCause
+    }
+  }
+
+  func frameAnimation(
+    from previous: Self, keyboardNavigationActive: Bool
+  ) -> SurfaceFrameAnimationKind {
+    guard !keyboardNavigationActive else { return .none }
+    if [.pointer, .gesture].contains(transitionCause),
+      previous.level != level || previous.component != component
     {
       return .level
     }
-    if previous.component == .media, next.component == .media,
-      previous.mediaTrackChangeDirection != next.mediaTrackChangeDirection
-        || previous.mediaTrackPeek != next.mediaTrackPeek
+    if case .media(let old) = previous, case .media(let new) = self,
+      old.trackChangeDirection != new.trackChangeDirection || old.trackPeek != new.trackPeek
     {
       return .mediaTransient
     }
     return .none
   }
-}
 
-extension SurfaceFrameAnimationContext {
-  static func focus(_ content: TopSurfaceContent) -> Self {
-    Self(
-      component: .priorities,
-      level: content.level,
-      transitionCause: content.navigationContext.transitionCause,
-      focusContentClass: content.expandedContentClass,
-      mediaTrackChangeDirection: nil,
-      mediaTrackPeek: nil
-    )
+  var showsHoverEffect: Bool {
+    switch self {
+    case .focus(let content): content.isHovered && content.level != .expanded
+    case .media(let payload): payload.isHovered && payload.level != .expanded
+    case .calendar(let payload): payload.isHovered && payload.level != .expanded
+    }
   }
 
-  static func media(_ payload: MediaSurfacePayload) -> Self {
-    Self(
-      component: .media,
-      level: payload.level,
-      transitionCause: payload.navigationContext.transitionCause,
-      focusContentClass: nil,
-      mediaTrackChangeDirection: payload.trackChangeDirection,
-      mediaTrackPeek: payload.trackPeek
-    )
-  }
-
-  static func calendar(_ payload: CalendarSurfacePayload) -> Self {
-    Self(
-      component: .calendar,
-      level: payload.level,
-      transitionCause: payload.navigationContext.transitionCause,
-      focusContentClass: nil,
-      mediaTrackChangeDirection: nil,
-      mediaTrackPeek: nil
-    )
+  var keyboardNavigationGuidance: TopSurfaceKeyboardNavigationGuidance {
+    switch self {
+    case .focus(let content):
+      return TopSurfaceKeyboardNavigationGuidance.priorities(
+        itemCount: content.itemCount,
+        level: content.level,
+        hasAlternativeComponents: content.navigationContext
+          .hasAlternative(to: .priorities)
+      )
+    case .media(let payload):
+      return TopSurfaceKeyboardNavigationGuidance.media(
+        capabilities: payload.session?.capabilities ?? [],
+        level: payload.level,
+        hasAlternativeComponents: payload.navigationContext
+          .hasAlternative(to: .media)
+      )
+    case .calendar(let payload):
+      return TopSurfaceKeyboardNavigationGuidance.calendar(
+        level: payload.level,
+        hasAlternativeComponents: payload.navigationContext
+          .hasAlternative(to: .calendar)
+      )
+    }
   }
 }
 
 @MainActor
-private final class TopSurfaceKeyboardNavigationPresentation:
-  ObservableObject
-{
+struct TopSurfaceActions {
+  var onHoverChanged: (Bool) -> Void = { _ in }
+  var onScroll: (SurfaceScrollEvent) -> Void = { _ in }
+  var onActivateSurface: () -> Void = {}
+  var onRequestKeyboardNavigation: () -> Void = {}
+  var onSurfaceNavigation: (SurfaceGestureIntent) -> Void = { _ in }
+  var onDismiss: () -> Void = {}
+  var onBrowse: (TopSurfaceBrowseDirection) -> Void = { _ in }
+  var onOpenItem: () -> Void = {}
+  var onOpenKeep3: () -> Void = {}
+  var onShowPriorities: () -> Void = {}
+  var onHideTitle: () -> Void = {}
+  var onMediaAction: (MediaSurfaceAction) -> Void = { _ in }
+
+  func navigate(_ direction: TopSurfaceBrowseDirection, in content: TopSurfacePanelContent) {
+    switch content {
+    case .focus: onBrowse(direction)
+    case .media: onMediaAction(direction == .previous ? .previous : .next)
+    case .calendar: break
+    }
+  }
+
+  func openItem(in content: TopSurfacePanelContent) {
+    if case .focus = content { onOpenItem() }
+    onDismiss()
+  }
+}
+
+@MainActor
+final class TopSurfaceKeyboardSession: ObservableObject {
   @Published private(set) var isActive = false
-  @Published private(set) var guidance: TopSurfaceKeyboardNavigationGuidance?
+  private var restoration: TopSurfaceApplicationRestoration?
 
-  func setActive(
-    _ isActive: Bool,
-    guidance: TopSurfaceKeyboardNavigationGuidance?
-  ) {
-    self.guidance = isActive ? guidance : nil
-    self.isActive = isActive
+  func begin(restoration: TopSurfaceApplicationRestoration?) {
+    guard !isActive else { return }
+    self.restoration = restoration
+    isActive = true
   }
 
-  func updateGuidance(_ guidance: TopSurfaceKeyboardNavigationGuidance) {
-    guard isActive, self.guidance != guidance else {
-      return
-    }
-    self.guidance = guidance
+  func finish(restoringApplication: Bool) -> TopSurfaceApplicationRestoration? {
+    guard isActive else { return nil }
+    let target = restoration
+    restoration = nil
+    isActive = false
+    return restoringApplication ? target : nil
+  }
+}
+
+struct TopSurfacePanelState: Equatable {
+  let layout: SurfaceLayout
+  let content: TopSurfacePanelContent
+  let frameAnimationKind: SurfaceFrameAnimationKind
+
+  var presentationStyle: TopSurfacePresentationStyle {
+    layout.presentationStyle
   }
 }
 
 @MainActor
-private struct TopSurfaceFocusActions {
-  let onActivateSurface: () -> Void
-  let onRequestKeyboardNavigation: () -> Void
-  let onSurfaceNavigation: (SurfaceGestureIntent) -> Void
-  let onNavigate: (TopSurfaceBrowseDirection) -> Void
-  let onOpenItem: () -> Void
-  let onOpenKeep3: () -> Void
-}
+private final class TopSurfacePanelPresentation: ObservableObject {
+  @Published private(set) var state: TopSurfacePanelState
+  let actions: TopSurfaceActions
+  let keyboard = TopSurfaceKeyboardSession()
 
-@MainActor
-private final class TopSurfaceFocusPresentation: ObservableObject {
-  @Published private(set) var content: TopSurfaceContent
-  private var actions: TopSurfaceFocusActions
-
-  init(content: TopSurfaceContent, actions: TopSurfaceFocusActions) {
-    self.content = content
+  init(layout: SurfaceLayout, content: TopSurfacePanelContent, actions: TopSurfaceActions) {
+    state = TopSurfacePanelState(layout: layout, content: content, frameAnimationKind: .none)
     self.actions = actions
   }
 
-  func update(
-    content: TopSurfaceContent,
-    actions: TopSurfaceFocusActions
-  ) {
-    self.actions = actions
-    guard self.content != content else {
-      return
-    }
-    self.content = content
-  }
-
-  func activateSurface() {
-    actions.onActivateSurface()
-  }
-
-  func requestKeyboardNavigation() {
-    actions.onRequestKeyboardNavigation()
-  }
-
-  func navigateSurface(_ intent: SurfaceGestureIntent) {
-    actions.onSurfaceNavigation(intent)
-  }
-
-  func navigate(_ direction: TopSurfaceBrowseDirection) {
-    actions.onNavigate(direction)
-  }
-
-  func openItem() {
-    actions.onOpenItem()
-  }
-
-  func openKeep3() {
-    actions.onOpenKeep3()
+  func update(layout: SurfaceLayout, content: TopSurfacePanelContent) {
+    let animation = content.frameAnimation(
+      from: state.content, keyboardNavigationActive: keyboard.isActive
+    )
+    let next = TopSurfacePanelState(
+      layout: layout, content: content, frameAnimationKind: animation
+    )
+    if state != next { state = next }
   }
 }
 
 @MainActor
 final class TopSurfacePanel: NSPanel {
-  override var canBecomeKey: Bool {
-    keyboardNavigationPresentation.isActive
-  }
+  override var canBecomeKey: Bool { isKeyboardNavigationActive }
   override var canBecomeMain: Bool { false }
 
   private let eventView: TopSurfaceEventView
-  private var panelContent: PanelContent
-  private var renderedPanelSize: CGSize
-  private(set) var renderedPresentationStyle: TopSurfacePresentationStyle
-  private(set) var renderedSurfaceFrameInPanel: CGRect
-  private(set) var renderedSurfaceFrameAnimationKind: SurfaceFrameAnimationKind
-  private var renderedKeyboardNavigationActive = false
-  private let keyboardNavigationPresentation: TopSurfaceKeyboardNavigationPresentation
+  private let presentation: TopSurfacePanelPresentation
   private var keyboardEventMonitor: Any?
 
-  var renderedContent: TopSurfaceContent {
-    guard case .focus(let presentation) = panelContent else {
-      preconditionFailure("The panel is currently rendering media")
-    }
-    return presentation.content
-  }
-
-  var renderedMediaPayload: MediaSurfacePayload? {
-    guard case .media(let payload) = panelContent else {
-      return nil
-    }
-    return payload
-  }
-
-  var renderedCalendarPayload: CalendarSurfacePayload? {
-    guard case .calendar(let payload) = panelContent else {
-      return nil
-    }
-    return payload
-  }
-
+  var rendered: TopSurfacePanelState { presentation.state }
+  var isKeyboardNavigationActive: Bool { presentation.keyboard.isActive }
   var renderedKeyboardNavigationGuidance: TopSurfaceKeyboardNavigationGuidance? {
-    keyboardNavigationPresentation.guidance
+    isKeyboardNavigationActive ? rendered.content.keyboardNavigationGuidance : nil
   }
 
-  convenience init(
-    contentRect: CGRect,
-    surfaceFrameInPanel: CGRect? = nil,
-    content: TopSurfaceContent,
-    presentationStyle: TopSurfacePresentationStyle = .floatingCapsule,
-    onHoverChanged: @escaping (Bool) -> Void = { _ in },
-    onScroll: @escaping (SurfaceScrollEvent) -> Void = { _ in },
-    onActivateSurface: @escaping () -> Void = {},
-    onRequestKeyboardNavigation: @escaping () -> Void = {},
-    onSurfaceNavigation: @escaping (SurfaceGestureIntent) -> Void = { _ in },
-    onDismiss: @escaping () -> Void = {},
-    onNavigate: @escaping (TopSurfaceBrowseDirection) -> Void = { _ in },
-    onOpenItem: @escaping () -> Void = {},
-    onOpenKeep3: @escaping () -> Void = {}
+  init(
+    layout: SurfaceLayout,
+    content: TopSurfacePanelContent,
+    actions: TopSurfaceActions = .init()
   ) {
-    let presentation = TopSurfaceFocusPresentation(
-      content: content,
-      actions: TopSurfaceFocusActions(
-        onActivateSurface: onActivateSurface,
-        onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-        onSurfaceNavigation: onSurfaceNavigation,
-        onNavigate: onNavigate,
-        onOpenItem: onOpenItem,
-        onOpenKeep3: onOpenKeep3
-      )
-    )
-    self.init(
-      contentRect: contentRect,
-      surfaceFrameInPanel: surfaceFrameInPanel,
-      panelContent: .focus(presentation),
-      presentationStyle: presentationStyle,
-      onHoverChanged: onHoverChanged,
-      onScroll: onScroll,
-      onActivateSurface: onActivateSurface,
-      onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-      onSurfaceNavigation: onSurfaceNavigation,
-      onDismiss: onDismiss,
-      onNavigate: onNavigate,
-      onOpenItem: onOpenItem,
-      onOpenKeep3: onOpenKeep3,
-      onMediaAction: { _ in }
-    )
-  }
-
-  convenience init(
-    contentRect: CGRect,
-    surfaceFrameInPanel: CGRect? = nil,
-    mediaPayload: MediaSurfacePayload,
-    presentationStyle: TopSurfacePresentationStyle = .floatingCapsule,
-    onHoverChanged: @escaping (Bool) -> Void = { _ in },
-    onScroll: @escaping (SurfaceScrollEvent) -> Void = { _ in },
-    onActivateSurface: @escaping () -> Void = {},
-    onRequestKeyboardNavigation: @escaping () -> Void = {},
-    onSurfaceNavigation: @escaping (SurfaceGestureIntent) -> Void = { _ in },
-    onDismiss: @escaping () -> Void = {},
-    onNavigate: @escaping (TopSurfaceBrowseDirection) -> Void = { _ in },
-    onMediaAction: @escaping (MediaSurfaceAction) -> Void = { _ in }
-  ) {
-    self.init(
-      contentRect: contentRect,
-      surfaceFrameInPanel: surfaceFrameInPanel,
-      panelContent: .media(mediaPayload),
-      presentationStyle: presentationStyle,
-      onHoverChanged: onHoverChanged,
-      onScroll: onScroll,
-      onActivateSurface: onActivateSurface,
-      onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-      onSurfaceNavigation: onSurfaceNavigation,
-      onDismiss: onDismiss,
-      onNavigate: onNavigate,
-      onOpenItem: {},
-      onOpenKeep3: {},
-      onMediaAction: onMediaAction
-    )
-  }
-
-  convenience init(
-    contentRect: CGRect,
-    surfaceFrameInPanel: CGRect? = nil,
-    calendarPayload: CalendarSurfacePayload,
-    presentationStyle: TopSurfacePresentationStyle = .floatingCapsule,
-    onHoverChanged: @escaping (Bool) -> Void = { _ in },
-    onScroll: @escaping (SurfaceScrollEvent) -> Void = { _ in },
-    onActivateSurface: @escaping () -> Void = {},
-    onRequestKeyboardNavigation: @escaping () -> Void = {},
-    onSurfaceNavigation: @escaping (SurfaceGestureIntent) -> Void = { _ in },
-    onDismiss: @escaping () -> Void = {}
-  ) {
-    self.init(
-      contentRect: contentRect,
-      surfaceFrameInPanel: surfaceFrameInPanel,
-      panelContent: .calendar(calendarPayload),
-      presentationStyle: presentationStyle,
-      onHoverChanged: onHoverChanged,
-      onScroll: onScroll,
-      onActivateSurface: onActivateSurface,
-      onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-      onSurfaceNavigation: onSurfaceNavigation,
-      onDismiss: onDismiss,
-      onNavigate: { _ in },
-      onOpenItem: {},
-      onOpenKeep3: {},
-      onMediaAction: { _ in }
-    )
-  }
-
-  private init(
-    contentRect: CGRect,
-    surfaceFrameInPanel: CGRect?,
-    panelContent: PanelContent,
-    presentationStyle: TopSurfacePresentationStyle,
-    onHoverChanged: @escaping (Bool) -> Void,
-    onScroll: @escaping (SurfaceScrollEvent) -> Void,
-    onActivateSurface: @escaping () -> Void,
-    onRequestKeyboardNavigation: @escaping () -> Void,
-    onSurfaceNavigation: @escaping (SurfaceGestureIntent) -> Void,
-    onDismiss: @escaping () -> Void,
-    onNavigate: @escaping (TopSurfaceBrowseDirection) -> Void,
-    onOpenItem: @escaping () -> Void,
-    onOpenKeep3: @escaping () -> Void,
-    onMediaAction: @escaping (MediaSurfaceAction) -> Void
-  ) {
-    let resolvedSurfaceFrame =
-      surfaceFrameInPanel ?? CGRect(origin: .zero, size: contentRect.size)
-    let keyboardNavigationPresentation =
-      TopSurfaceKeyboardNavigationPresentation()
-    self.panelContent = panelContent
-    renderedPanelSize = contentRect.size
-    renderedPresentationStyle = presentationStyle
-    renderedSurfaceFrameInPanel = resolvedSurfaceFrame
-    renderedSurfaceFrameAnimationKind = .none
-    self.keyboardNavigationPresentation = keyboardNavigationPresentation
-    eventView = TopSurfaceEventView(
-      frame: CGRect(origin: .zero, size: contentRect.size),
-      activeFrame: resolvedSurfaceFrame,
-      rootView: Self.rootView(
-        for: panelContent,
-        presentationStyle: presentationStyle,
-        panelSize: contentRect.size,
-        surfaceFrameInPanel: resolvedSurfaceFrame,
-        frameAnimationKind: .none,
-        keyboardNavigationPresentation: keyboardNavigationPresentation,
-        onActivateSurface: onActivateSurface,
-        onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-        onSurfaceNavigation: onSurfaceNavigation,
-        onNavigate: onNavigate,
-        onOpenItem: onOpenItem,
-        onOpenKeep3: onOpenKeep3,
-        onMediaAction: onMediaAction
-      )
-    )
+    presentation = TopSurfacePanelPresentation(layout: layout, content: content, actions: actions)
+    eventView = TopSurfaceEventView(presentation: presentation)
 
     super.init(
-      contentRect: contentRect,
+      contentRect: layout.panelFrame,
       styleMask: [
         .borderless,
         .nonactivatingPanel,
@@ -428,313 +268,35 @@ final class TopSurfacePanel: NSPanel {
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
     backgroundColor = .clear
-    hasShadow = presentationStyle.hasPanelShadow
+    hasShadow = rendered.presentationStyle.hasPanelShadow
     animationBehavior = .none
 
     eventView.autoresizingMask = [.width, .height]
-    eventView.onHoverChanged = onHoverChanged
-    eventView.onScroll = onScroll
-    eventView.onNavigate = onNavigate
-    eventView.onDismiss = onDismiss
-    eventView.onOpenItem = onOpenItem
-    eventView.updateActiveFrame(resolvedSurfaceFrame)
     contentView = eventView
     sharingType = .readOnly
   }
 
-  func update(
-    content: TopSurfaceContent,
-    presentationStyle: TopSurfacePresentationStyle,
-    surfaceFrameInPanel: CGRect,
-    onHoverChanged: @escaping (Bool) -> Void,
-    onScroll: @escaping (SurfaceScrollEvent) -> Void,
-    onActivateSurface: @escaping () -> Void,
-    onRequestKeyboardNavigation: @escaping () -> Void,
-    onSurfaceNavigation: @escaping (SurfaceGestureIntent) -> Void,
-    onDismiss: @escaping () -> Void,
-    onNavigate: @escaping (TopSurfaceBrowseDirection) -> Void,
-    onOpenItem: @escaping () -> Void,
-    onOpenKeep3: @escaping () -> Void
-  ) {
-    let frameAnimationKind = SurfaceFrameAnimationPolicy.resolve(
-      previous: panelContent.frameAnimationContext,
-      next: .focus(content),
-      previousKeyboardNavigationActive: renderedKeyboardNavigationActive,
-      keyboardNavigationActive: keyboardNavigationPresentation.isActive
-    )
-    let currentPresentation = panelContent.focusPresentation
-    let needsRootViewUpdate =
-      currentPresentation == nil
-      || renderedPresentationStyle != presentationStyle
-      || renderedSurfaceFrameInPanel != surfaceFrameInPanel
-      || renderedPanelSize != eventView.bounds.size
-
-    let actions = TopSurfaceFocusActions(
-      onActivateSurface: onActivateSurface,
-      onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-      onSurfaceNavigation: onSurfaceNavigation,
-      onNavigate: onNavigate,
-      onOpenItem: onOpenItem,
-      onOpenKeep3: onOpenKeep3
-    )
-    let presentation: TopSurfaceFocusPresentation
-    if let currentPresentation {
-      presentation = currentPresentation
-      presentation.update(content: content, actions: actions)
-    } else {
-      presentation = TopSurfaceFocusPresentation(
-        content: content,
-        actions: actions
-      )
-    }
-
-    panelContent = .focus(presentation)
-    renderedPresentationStyle = presentationStyle
-    renderedSurfaceFrameInPanel = surfaceFrameInPanel
-    renderedSurfaceFrameAnimationKind = frameAnimationKind
-    renderedKeyboardNavigationActive = keyboardNavigationPresentation.isActive
-    renderedPanelSize = eventView.bounds.size
-    hasShadow = presentationStyle.hasPanelShadow
-    eventView.onHoverChanged = onHoverChanged
-    eventView.onScroll = onScroll
-    eventView.onNavigate = onNavigate
-    eventView.onDismiss = onDismiss
-    eventView.onOpenItem = onOpenItem
-    eventView.updateActiveFrame(surfaceFrameInPanel)
-    keyboardNavigationPresentation.updateGuidance(
-      panelContent.keyboardNavigationGuidance
-    )
-    guard needsRootViewUpdate else {
-      return
-    }
-    eventView.hostingView.rootView = Self.rootView(
-      for: panelContent,
-      presentationStyle: presentationStyle,
-      panelSize: eventView.bounds.size,
-      surfaceFrameInPanel: surfaceFrameInPanel,
-      frameAnimationKind: frameAnimationKind,
-      keyboardNavigationPresentation: keyboardNavigationPresentation,
-      onActivateSurface: onActivateSurface,
-      onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-      onSurfaceNavigation: onSurfaceNavigation,
-      onNavigate: onNavigate,
-      onOpenItem: onOpenItem,
-      onOpenKeep3: onOpenKeep3,
-      onMediaAction: { _ in }
-    )
+  func update(layout: SurfaceLayout, content: TopSurfacePanelContent) {
+    setFrame(layout.panelFrame, display: true)
+    presentation.update(layout: layout, content: content)
+    hasShadow = rendered.presentationStyle.hasPanelShadow
+    // Updating the tracking area may synchronously request a new presentation.
+    eventView.updateActiveFrame(layout.surfaceFrameInPanel)
   }
 
-  func update(
-    mediaPayload: MediaSurfacePayload,
-    presentationStyle: TopSurfacePresentationStyle,
-    surfaceFrameInPanel: CGRect,
-    onHoverChanged: @escaping (Bool) -> Void,
-    onScroll: @escaping (SurfaceScrollEvent) -> Void,
-    onActivateSurface: @escaping () -> Void,
-    onRequestKeyboardNavigation: @escaping () -> Void = {},
-    onSurfaceNavigation: @escaping (SurfaceGestureIntent) -> Void = { _ in },
-    onDismiss: @escaping () -> Void = {},
-    onNavigate: @escaping (TopSurfaceBrowseDirection) -> Void = { _ in },
-    onMediaAction: @escaping (MediaSurfaceAction) -> Void
+  func beginKeyboardNavigation(
+    restoration: TopSurfaceApplicationRestoration? = nil,
+    activateApplication: Bool = true
   ) {
-    let frameAnimationKind = SurfaceFrameAnimationPolicy.resolve(
-      previous: panelContent.frameAnimationContext,
-      next: .media(mediaPayload),
-      previousKeyboardNavigationActive: renderedKeyboardNavigationActive,
-      keyboardNavigationActive: keyboardNavigationPresentation.isActive
-    )
-    panelContent = .media(mediaPayload)
-    renderedPresentationStyle = presentationStyle
-    renderedSurfaceFrameInPanel = surfaceFrameInPanel
-    renderedSurfaceFrameAnimationKind = frameAnimationKind
-    renderedKeyboardNavigationActive = keyboardNavigationPresentation.isActive
-    renderedPanelSize = eventView.bounds.size
-    hasShadow = presentationStyle.hasPanelShadow
-    eventView.onHoverChanged = onHoverChanged
-    eventView.onScroll = onScroll
-    eventView.onNavigate = onNavigate
-    eventView.onDismiss = onDismiss
-    eventView.onOpenItem = {}
-    eventView.updateActiveFrame(surfaceFrameInPanel)
-    keyboardNavigationPresentation.updateGuidance(
-      panelContent.keyboardNavigationGuidance
-    )
-    eventView.hostingView.rootView = Self.rootView(
-      for: panelContent,
-      presentationStyle: presentationStyle,
-      panelSize: eventView.bounds.size,
-      surfaceFrameInPanel: surfaceFrameInPanel,
-      frameAnimationKind: frameAnimationKind,
-      keyboardNavigationPresentation: keyboardNavigationPresentation,
-      onActivateSurface: onActivateSurface,
-      onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-      onSurfaceNavigation: onSurfaceNavigation,
-      onNavigate: onNavigate,
-      onOpenItem: {},
-      onOpenKeep3: {},
-      onMediaAction: onMediaAction
-    )
-  }
-
-  func update(
-    calendarPayload: CalendarSurfacePayload,
-    presentationStyle: TopSurfacePresentationStyle,
-    surfaceFrameInPanel: CGRect,
-    onHoverChanged: @escaping (Bool) -> Void,
-    onScroll: @escaping (SurfaceScrollEvent) -> Void,
-    onActivateSurface: @escaping () -> Void,
-    onRequestKeyboardNavigation: @escaping () -> Void = {},
-    onSurfaceNavigation: @escaping (SurfaceGestureIntent) -> Void = { _ in },
-    onDismiss: @escaping () -> Void = {}
-  ) {
-    let frameAnimationKind = SurfaceFrameAnimationPolicy.resolve(
-      previous: panelContent.frameAnimationContext,
-      next: .calendar(calendarPayload),
-      previousKeyboardNavigationActive: renderedKeyboardNavigationActive,
-      keyboardNavigationActive: keyboardNavigationPresentation.isActive
-    )
-    panelContent = .calendar(calendarPayload)
-    renderedPresentationStyle = presentationStyle
-    renderedSurfaceFrameInPanel = surfaceFrameInPanel
-    renderedSurfaceFrameAnimationKind = frameAnimationKind
-    renderedKeyboardNavigationActive = keyboardNavigationPresentation.isActive
-    renderedPanelSize = eventView.bounds.size
-    hasShadow = presentationStyle.hasPanelShadow
-    eventView.onHoverChanged = onHoverChanged
-    eventView.onScroll = onScroll
-    eventView.onNavigate = { _ in }
-    eventView.onDismiss = onDismiss
-    eventView.onOpenItem = {}
-    eventView.updateActiveFrame(surfaceFrameInPanel)
-    keyboardNavigationPresentation.updateGuidance(
-      panelContent.keyboardNavigationGuidance
-    )
-    eventView.hostingView.rootView = Self.rootView(
-      for: panelContent,
-      presentationStyle: presentationStyle,
-      panelSize: eventView.bounds.size,
-      surfaceFrameInPanel: surfaceFrameInPanel,
-      frameAnimationKind: frameAnimationKind,
-      keyboardNavigationPresentation: keyboardNavigationPresentation,
-      onActivateSurface: onActivateSurface,
-      onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-      onSurfaceNavigation: onSurfaceNavigation,
-      onNavigate: { _ in },
-      onOpenItem: {},
-      onOpenKeep3: {},
-      onMediaAction: { _ in }
-    )
-  }
-
-  private static func rootView(
-    for content: PanelContent,
-    presentationStyle: TopSurfacePresentationStyle,
-    panelSize: CGSize,
-    surfaceFrameInPanel: CGRect,
-    frameAnimationKind: SurfaceFrameAnimationKind,
-    keyboardNavigationPresentation:
-      TopSurfaceKeyboardNavigationPresentation,
-    onActivateSurface: @escaping () -> Void,
-    onRequestKeyboardNavigation: @escaping () -> Void,
-    onSurfaceNavigation: @escaping (SurfaceGestureIntent) -> Void,
-    onNavigate: @escaping (TopSurfaceBrowseDirection) -> Void,
-    onOpenItem: @escaping () -> Void,
-    onOpenKeep3: @escaping () -> Void,
-    onMediaAction: @escaping (MediaSurfaceAction) -> Void
-  ) -> AnyView {
-    let surfaceSize = surfaceFrameInPanel.size
-    let layout = TopSurfaceHostedLayout(
-      panelSize: panelSize,
-      surfaceFrameInPanel: surfaceFrameInPanel
-    )
-
-    switch content {
-    case .focus(let presentation):
-      return AnyView(
-        TopSurfaceFocusRootView(
-          layout: layout,
-          keyboardNavigationPresentation: keyboardNavigationPresentation,
-          presentation: presentation,
-          presentationStyle: presentationStyle,
-          surfaceSize: surfaceSize,
-          frameAnimationKind: frameAnimationKind
-        )
-      )
-    case .media(let media):
-      return AnyView(
-        TopSurfaceRootView(
-          layout: layout,
-          isHovered: media.isHovered && media.level != .expanded,
-          frameAnimationKind: frameAnimationKind,
-          keyboardNavigationPresentation: keyboardNavigationPresentation,
-          content: MediaSurfaceView(
-            payload: media,
-            presentationStyle: presentationStyle,
-            surfaceSize: surfaceSize,
-            onAction: onMediaAction,
-            onActivateSurface: onActivateSurface,
-            onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-            onSurfaceNavigation: onSurfaceNavigation
-          )
-        )
-      )
-    case .calendar(let calendar):
-      return AnyView(
-        TopSurfaceRootView(
-          layout: layout,
-          isHovered: calendar.isHovered && calendar.level != .expanded,
-          frameAnimationKind: frameAnimationKind,
-          keyboardNavigationPresentation: keyboardNavigationPresentation,
-          content: CalendarSurfaceView(
-            payload: calendar,
-            presentationStyle: presentationStyle,
-            surfaceSize: surfaceSize,
-            onActivateSurface: onActivateSurface,
-            onRequestKeyboardNavigation: onRequestKeyboardNavigation,
-            onSurfaceNavigation: onSurfaceNavigation
-          )
-        )
-      )
-    }
-  }
-
-  func setKeyboardNavigationEnabled(
-    _ isEnabled: Bool,
-    activateApplication: Bool = true,
-    restoresPreviousApplicationOnExit: Bool = true
-  ) {
-    guard keyboardNavigationPresentation.isActive != isEnabled else {
-      return
-    }
-    keyboardNavigationPresentation.setActive(
-      isEnabled,
-      guidance: panelContent.keyboardNavigationGuidance
-    )
-    renderedKeyboardNavigationActive = isEnabled
-
-    guard isEnabled else {
-      postKeyboardNavigationAnnouncement(
-        restoresPreviousApplicationOnExit
-          ? "已退出键盘导航，正在返回上一个应用"
-          : "已退出键盘导航"
-      )
-      if let keyboardEventMonitor {
-        NSEvent.removeMonitor(keyboardEventMonitor)
-        self.keyboardEventMonitor = nil
-      }
-      becomesKeyOnlyIfNeeded = true
-      if isKeyWindow {
-        resignKey()
-      }
-      orderFrontRegardless()
-      return
-    }
-
+    guard !isKeyboardNavigationActive else { return }
+    presentation.keyboard.begin(restoration: restoration)
     becomesKeyOnlyIfNeeded = false
     if activateApplication {
       NSApp.activate()
     }
-    postKeyboardNavigationAnnouncement(activationAnnouncement)
+    if let guidance = renderedKeyboardNavigationGuidance {
+      postKeyboardNavigationAnnouncement("键盘导航已启用。\(guidance.accessibilityInstructions)")
+    }
     if keyboardEventMonitor == nil {
       keyboardEventMonitor = NSEvent.addLocalMonitorForEvents(
         matching: .keyDown
@@ -748,11 +310,46 @@ final class TopSurfacePanel: NSPanel {
     makeFirstResponder(eventView)
     makeKeyAndOrderFront(nil)
     Task { @MainActor [weak self] in
-      guard let self, self.keyboardNavigationPresentation.isActive else {
+      guard let self, self.isKeyboardNavigationActive else {
         return
       }
       self.makeFirstResponder(self.eventView)
     }
+  }
+
+  func endKeyboardNavigation(restoringPreviousApplication: Bool = true) {
+    guard isKeyboardNavigationActive else { return }
+    let restoration = finishKeyboardSession(
+      restoringApplication: restoringPreviousApplication && isKeyWindow
+    )
+    if isKeyWindow {
+      resignKey()
+    }
+    orderFrontRegardless()
+    restoration?.restoreIfAvailable()
+  }
+
+  override func resignKey() {
+    super.resignKey()
+    // The user chose another window. Discard the old target before a later teardown.
+    if isKeyboardNavigationActive {
+      _ = finishKeyboardSession(restoringApplication: false)
+    }
+  }
+
+  private func finishKeyboardSession(
+    restoringApplication: Bool
+  ) -> TopSurfaceApplicationRestoration? {
+    let restoration = presentation.keyboard.finish(restoringApplication: restoringApplication)
+    if let keyboardEventMonitor {
+      NSEvent.removeMonitor(keyboardEventMonitor)
+      self.keyboardEventMonitor = nil
+    }
+    becomesKeyOnlyIfNeeded = true
+    postKeyboardNavigationAnnouncement(
+      restoration != nil ? "已退出键盘导航，正在返回上一个应用" : "已退出键盘导航"
+    )
+    return restoration
   }
 
   override func sendEvent(_ event: NSEvent) {
@@ -763,17 +360,12 @@ final class TopSurfacePanel: NSPanel {
   }
 
   private func routeKeyboardEvent(_ event: NSEvent) -> Bool {
-    guard keyboardNavigationPresentation.isActive, isKeyWindow,
+    guard isKeyboardNavigationActive, isKeyWindow,
       firstResponder === eventView
     else {
       return false
     }
     return eventView.handleKeyboardEvent(event)
-  }
-
-  private var activationAnnouncement: String {
-    return
-      "键盘导航已启用。\(panelContent.keyboardNavigationGuidance.accessibilityInstructions)"
   }
 
   private func postKeyboardNavigationAnnouncement(_ announcement: String) {
@@ -791,113 +383,28 @@ final class TopSurfacePanel: NSPanel {
   }
 }
 
-@MainActor
-private enum PanelContent {
-  case focus(TopSurfaceFocusPresentation)
-  case media(MediaSurfacePayload)
-  case calendar(CalendarSurfacePayload)
-
-  var focusPresentation: TopSurfaceFocusPresentation? {
-    guard case .focus(let presentation) = self else {
-      return nil
-    }
-    return presentation
-  }
-
-  var frameAnimationContext: SurfaceFrameAnimationContext {
-    switch self {
-    case .focus(let presentation):
-      .focus(presentation.content)
-    case .media(let payload):
-      .media(payload)
-    case .calendar(let payload):
-      .calendar(payload)
-    }
-  }
-
-  var keyboardNavigationGuidance: TopSurfaceKeyboardNavigationGuidance {
-    switch self {
-    case .focus(let presentation):
-      let content = presentation.content
-      return TopSurfaceKeyboardNavigationGuidance.priorities(
-        itemCount: content.itemCount,
-        level: content.level,
-        hasAlternativeComponents: content.navigationContext
-          .hasAlternative(to: .priorities)
-      )
-    case .media(let payload):
-      return TopSurfaceKeyboardNavigationGuidance.media(
-        capabilities: payload.session?.capabilities ?? [],
-        level: payload.level,
-        hasAlternativeComponents: payload.navigationContext
-          .hasAlternative(to: .media)
-      )
-    case .calendar(let payload):
-      return TopSurfaceKeyboardNavigationGuidance.calendar(
-        level: payload.level,
-        hasAlternativeComponents: payload.navigationContext
-          .hasAlternative(to: .calendar)
-      )
-    }
-  }
-}
-
-private struct TopSurfaceFocusRootView: View {
-  let layout: TopSurfaceHostedLayout
-  @ObservedObject var keyboardNavigationPresentation: TopSurfaceKeyboardNavigationPresentation
-  @ObservedObject var presentation: TopSurfaceFocusPresentation
-  let presentationStyle: TopSurfacePresentationStyle
-  let surfaceSize: CGSize
-  let frameAnimationKind: SurfaceFrameAnimationKind
-
-  var body: some View {
-    TopSurfaceRootView(
-      layout: layout,
-      isHovered:
-        presentation.content.isHovered
-        && presentation.content.level != .expanded,
-      frameAnimationKind: frameAnimationKind,
-      keyboardNavigationPresentation: keyboardNavigationPresentation,
-      content: TopSurfaceView(
-        content: presentation.content,
-        presentationStyle: presentationStyle,
-        surfaceSize: surfaceSize,
-        onActivateSurface: presentation.activateSurface,
-        onRequestKeyboardNavigation: presentation.requestKeyboardNavigation,
-        onSurfaceNavigation: presentation.navigateSurface,
-        onNavigate: presentation.navigate,
-        onOpenItem: presentation.openItem,
-        onOpenKeep3: presentation.openKeep3
-      )
-    )
-  }
-}
-
-struct TopSurfaceHostedLayout: Equatable {
-  let panelSize: CGSize
-  let surfaceFrameInPanel: CGRect
-
+extension SurfaceLayout {
   var centerInSwiftUICoordinates: CGPoint {
     CGPoint(
       x: surfaceFrameInPanel.midX,
-      y: panelSize.height - surfaceFrameInPanel.midY
+      y: panelFrame.height - surfaceFrameInPanel.midY
     )
   }
 }
 
-private struct TopSurfaceRootView<Content: View>: View {
+private struct TopSurfaceRootView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  let layout: TopSurfaceHostedLayout
-  let isHovered: Bool
-  let frameAnimationKind: SurfaceFrameAnimationKind
-  @ObservedObject var keyboardNavigationPresentation: TopSurfaceKeyboardNavigationPresentation
-  let content: Content
+  @ObservedObject var presentation: TopSurfacePanelPresentation
+  @ObservedObject var keyboard: TopSurfaceKeyboardSession
 
   var body: some View {
+    let state = presentation.state
+    let layout = state.layout
+    let isHovered = state.content.showsHoverEffect
     let hoverEffect = TopSurfaceHoverEffect(isActive: isHovered)
     ZStack(alignment: .topLeading) {
-      content
+      content(for: state)
+        .transition(.identity)
         .frame(
           width: layout.surfaceFrameInPanel.width,
           height: layout.surfaceFrameInPanel.height
@@ -910,12 +417,12 @@ private struct TopSurfaceRootView<Content: View>: View {
         )
     }
     .frame(
-      width: layout.panelSize.width,
-      height: layout.panelSize.height,
+      width: layout.panelFrame.width,
+      height: layout.panelFrame.height,
       alignment: .topLeading
     )
     .animation(
-      frameAnimationKind.animation(reduceMotion: reduceMotion),
+      state.frameAnimationKind.animation(reduceMotion: reduceMotion),
       value: layout.surfaceFrameInPanel
     )
     .animation(
@@ -924,8 +431,48 @@ private struct TopSurfaceRootView<Content: View>: View {
     )
     .environment(
       \.isTopSurfaceKeyboardNavigationActive,
-      keyboardNavigationPresentation.isActive
+      keyboard.isActive
     )
+  }
+
+  @ViewBuilder private func content(for state: TopSurfacePanelState) -> some View {
+    let size = state.layout.surfaceFrameInPanel.size
+    let actions = presentation.actions
+    switch state.content {
+    case .focus(let content):
+      TopSurfaceView(
+        content: content,
+        presentationStyle: state.presentationStyle,
+        surfaceSize: size,
+        onActivateSurface: actions.onActivateSurface,
+        onRequestKeyboardNavigation: actions.onRequestKeyboardNavigation,
+        onSurfaceNavigation: actions.onSurfaceNavigation,
+        onNavigate: actions.onBrowse,
+        onOpenItem: actions.onOpenItem,
+        onOpenKeep3: actions.onOpenKeep3,
+        onHideTitle: actions.onHideTitle
+      )
+    case .media(let media):
+      MediaSurfaceView(
+        payload: media,
+        presentationStyle: state.presentationStyle,
+        surfaceSize: size,
+        onAction: actions.onMediaAction,
+        onShowPriorities: actions.onShowPriorities,
+        onActivateSurface: actions.onActivateSurface,
+        onRequestKeyboardNavigation: actions.onRequestKeyboardNavigation,
+        onSurfaceNavigation: actions.onSurfaceNavigation
+      )
+    case .calendar(let calendar):
+      CalendarSurfaceView(
+        payload: calendar,
+        presentationStyle: state.presentationStyle,
+        surfaceSize: size,
+        onActivateSurface: actions.onActivateSurface,
+        onRequestKeyboardNavigation: actions.onRequestKeyboardNavigation,
+        onSurfaceNavigation: actions.onSurfaceNavigation
+      )
+    }
   }
 }
 
@@ -972,25 +519,19 @@ struct TopSurfaceHoverRegion: Equatable {
 private final class TopSurfaceEventView: NSView {
   override var acceptsFirstResponder: Bool { true }
 
-  let hostingView: NSHostingView<AnyView>
-  var onHoverChanged: (Bool) -> Void = { _ in }
-  var onScroll: (SurfaceScrollEvent) -> Void = { _ in }
-  var onNavigate: (TopSurfaceBrowseDirection) -> Void = { _ in }
-  var onDismiss: () -> Void = {}
-  var onOpenItem: () -> Void = {}
-
+  private let presentation: TopSurfacePanelPresentation
   private var hoverTrackingArea: NSTrackingArea?
   private var hoverRegion: TopSurfaceHoverRegion
 
-  init(
-    frame: CGRect,
-    activeFrame: CGRect,
-    rootView: AnyView
-  ) {
-    hoverRegion = TopSurfaceHoverRegion(activeFrame: activeFrame)
-    hostingView = NSHostingView(rootView: rootView)
-    super.init(frame: frame)
+  init(presentation: TopSurfacePanelPresentation) {
+    self.presentation = presentation
+    let layout = presentation.state.layout
+    hoverRegion = TopSurfaceHoverRegion(activeFrame: layout.surfaceFrameInPanel)
+    super.init(frame: CGRect(origin: .zero, size: layout.panelFrame.size))
 
+    let hostingView = NSHostingView(
+      rootView: TopSurfaceRootView(presentation: presentation, keyboard: presentation.keyboard)
+    )
     hostingView.frame = bounds
     hostingView.autoresizingMask = [.width, .height]
     addSubview(hostingView)
@@ -1011,7 +552,7 @@ private final class TopSurfaceEventView: NSView {
     )
     updateTrackingAreas()
     if let hoverChange {
-      onHoverChanged(hoverChange)
+      presentation.actions.onHoverChanged(hoverChange)
     }
   }
 
@@ -1048,7 +589,7 @@ private final class TopSurfaceEventView: NSView {
 
   private func reconcileHover(at point: CGPoint) {
     if let hoverChange = hoverRegion.reconcile(pointerLocation: point) {
-      onHoverChanged(hoverChange)
+      presentation.actions.onHoverChanged(hoverChange)
     }
   }
 
@@ -1063,7 +604,7 @@ private final class TopSurfaceEventView: NSView {
     let locationInScreen = window?.convertPoint(
       toScreen: event.locationInWindow
     )
-    onScroll(
+    presentation.actions.onScroll(
       SurfaceScrollEvent(
         deltaX: event.scrollingDeltaX,
         deltaY: event.scrollingDeltaY,
@@ -1079,7 +620,9 @@ private final class TopSurfaceEventView: NSView {
     guard event.deltaX != 0 else {
       return
     }
-    onNavigate(event.deltaX > 0 ? .previous : .next)
+    presentation.actions.navigate(
+      event.deltaX > 0 ? .previous : .next, in: presentation.state.content
+    )
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -1098,24 +641,23 @@ private final class TopSurfaceEventView: NSView {
 
     switch command {
     case .previous:
-      onNavigate(.previous)
+      presentation.actions.navigate(.previous, in: presentation.state.content)
     case .next:
-      onNavigate(.next)
+      presentation.actions.navigate(.next, in: presentation.state.content)
     case .surfaceUp:
       emitVerticalKeyboardGesture(deltaY: -30)
     case .surfaceDown:
       emitVerticalKeyboardGesture(deltaY: 30)
     case .dismiss:
-      onDismiss()
+      presentation.actions.onDismiss()
     case .openItem:
-      onOpenItem()
-      onDismiss()
+      presentation.actions.openItem(in: presentation.state.content)
     }
     return true
   }
 
   private func emitVerticalKeyboardGesture(deltaY: CGFloat) {
-    onScroll(
+    presentation.actions.onScroll(
       SurfaceScrollEvent(
         deltaX: 0,
         deltaY: deltaY,
@@ -1124,7 +666,7 @@ private final class TopSurfaceEventView: NSView {
         momentumPhase: .none
       )
     )
-    onScroll(
+    presentation.actions.onScroll(
       SurfaceScrollEvent(
         deltaX: 0,
         deltaY: 0,

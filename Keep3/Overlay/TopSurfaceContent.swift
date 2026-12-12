@@ -49,6 +49,7 @@ struct TopSurfaceContent: Equatable, Sendable {
   let position: Int
   let itemCount: Int
   let isCurrentFocus: Bool
+  let scene: CardScene
   let isExpanded: Bool
   let level: SurfaceLevel
   let isHovered: Bool
@@ -81,6 +82,7 @@ struct TopSurfaceContent: Equatable, Sendable {
     isCurrentFocus: Bool,
     isExpanded: Bool,
     level: SurfaceLevel? = nil,
+    scene: CardScene = .coast,
     appearance: SurfaceAppearance = .default,
     navigationContext: SurfaceNavigationContext? = nil
   ) {
@@ -89,6 +91,7 @@ struct TopSurfaceContent: Equatable, Sendable {
     self.itemCount = itemCount
     self.isCurrentFocus = isCurrentFocus
     self.isExpanded = isExpanded
+    self.scene = scene
     self.level = level ?? (isExpanded ? .expanded : .compact)
     isHovered = false
     self.appearance = appearance
@@ -102,6 +105,7 @@ struct TopSurfaceContent: Equatable, Sendable {
     itemCount: Int,
     isCurrentFocus: Bool,
     presentation: FocusSurfacePayload,
+    scene: CardScene = .coast,
     appearance: SurfaceAppearance = .default
   ) {
     self.item = item
@@ -109,6 +113,7 @@ struct TopSurfaceContent: Equatable, Sendable {
     self.itemCount = itemCount
     self.isCurrentFocus = isCurrentFocus
     isExpanded = presentation.isExpanded
+    self.scene = scene
     level = presentation.level
     isHovered = presentation.isHovered
     self.appearance = appearance

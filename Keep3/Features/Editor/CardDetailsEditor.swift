@@ -7,12 +7,14 @@ struct CardDetailsEditor: View {
   let accent: Color
   @State private var editing = false
   @State private var hovering = false
+  @Environment(\.colorScheme) private var scheme
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
     DetailsTextContainer(
-      text: $text, editing: $editing, accent: accent, highContrast: contrast == .increased
+      text: $text, editing: $editing, accent: accent, highContrast: contrast == .increased,
+      dark: scheme == .dark
     )
     .overlay(alignment: .topLeading) {
       if text.isEmpty {
@@ -48,6 +50,7 @@ private struct DetailsTextContainer: NSViewRepresentable {
   @Binding var editing: Bool
   let accent: Color
   let highContrast: Bool
+  let dark: Bool
 
   func makeNSView(context: Context) -> DetailsTextView {
     let view = DetailsTextView(usingTextLayoutManager: false)
@@ -58,7 +61,7 @@ private struct DetailsTextContainer: NSViewRepresentable {
   func updateNSView(_ view: DetailsTextView, context: Context) {
     view.onEdit = { text = $0 }
     view.onFocus = { editing = $0 }
-    view.display(text, accent: NSColor(accent), highContrast: highContrast)
+    view.display(text, accent: NSColor(accent), highContrast: highContrast, dark: dark)
   }
 
   func sizeThatFits(
@@ -80,6 +83,7 @@ final class DetailsTextView: NSTextView {
   private static let markerFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
   private var accent: NSColor?
   private var highContrast = false
+  private var dark = false
   var onEdit: ((String) -> Void)?
   var onFocus: ((Bool) -> Void)?
 
@@ -102,12 +106,14 @@ final class DetailsTextView: NSTextView {
     setAccessibilityIdentifier("editor.details")
   }
 
-  func display(_ text: String, accent: NSColor, highContrast: Bool) {
+  func display(_ text: String, accent: NSColor, highContrast: Bool, dark: Bool = false) {
     guard !hasMarkedText() else { return }
     let changed = string != text
-    guard changed || self.accent != accent || self.highContrast != highContrast else { return }
+    guard changed || self.accent != accent || self.highContrast != highContrast || self.dark != dark
+    else { return }
     self.accent = accent
     self.highContrast = highContrast
+    self.dark = dark
     insertionPointColor = highContrast ? .labelColor : accent
     if changed { string = text }
     formatParagraphs()
@@ -168,15 +174,17 @@ final class DetailsTextView: NSTextView {
     style.minimumLineHeight = 20
     style.lineSpacing = 3
     style.paragraphSpacing = 6
+    // TextKit caches resolved label colors. Follow the card's SwiftUI appearance
+    // explicitly without replacing the string, undo history, or selection.
+    let foreground: NSColor = dark ? .white : .black
     let body: [NSAttributedString.Key: Any] = [
       .font: Self.bodyFont,
-      .foregroundColor: highContrast
-        ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.88),
+      .foregroundColor: foreground.withAlphaComponent(highContrast ? 1 : 0.88),
       .paragraphStyle: style,
     ]
     let marker: [NSAttributedString.Key: Any] = [
       .font: Self.markerFont,
-      .foregroundColor: highContrast ? NSColor.labelColor : (accent ?? .controlAccentColor),
+      .foregroundColor: highContrast ? foreground : (accent ?? .controlAccentColor),
     ]
 
     textStorage.beginEditing()

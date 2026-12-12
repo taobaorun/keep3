@@ -27,9 +27,20 @@ final class JSONStateStoreTests: XCTestCase {
 
     let result = try store.load()
 
+    XCTAssertTrue(result.isNewDocument)
     XCTAssertEqual(result.state, Keep3State())
     XCTAssertNil(result.recoveryFileURL)
     XCTAssertNil(result.message)
+  }
+
+  func testEmptySavedDocumentAndRecoveryAreNotFirstLaunch() throws {
+    let store = makeStore()
+    try store.save(Keep3State())
+    XCTAssertFalse(try store.load().isNewDocument)
+    try Data("unreadable".utf8).write(to: stateFileURL)
+    let result = try store.load()
+    XCTAssertFalse(result.isNewDocument)
+    XCTAssertNotNil(result.recoveryFileURL)
   }
 
   func testValidStateRoundTripsAndCanBeAtomicallyReplaced() throws {
@@ -58,6 +69,34 @@ final class JSONStateStoreTests: XCTestCase {
     let loaded = try store.load()
     XCTAssertEqual(loaded.state, updatedState)
     XCTAssertNil(loaded.message)
+  }
+
+  func testLegacyFocusIsPromotedOnReadWithoutRewritingUntilAnEdit() throws {
+    for version in [1, 2] {
+      let a = UUID()
+      let b = UUID()
+      let c = UUID()
+      let json = """
+        {"schemaVersion":\(version),"currentFocusID":"\(c)","archivedItems":[],"items":[
+          {"id":"\(a)","title":"A","details":"保留","subitems":[]},
+          {"id":"\(b)","title":"B","details":"","subitems":[]},
+          {"id":"\(c)","title":"C","details":"","subitems":["备注"]}
+        ]}
+        """
+      let original = Data(json.utf8)
+      try original.write(to: stateFileURL)
+      let store = makeStore()
+      var state = try store.load().state
+      XCTAssertEqual(state.items.map(\.id), [c, a, b])
+      XCTAssertEqual(state.currentFocus?.subitems, ["备注"])
+      XCTAssertEqual(try Data(contentsOf: stateFileURL), original)
+      try state.moveItem(id: b, to: 0)
+      try store.save(state)
+      let reloaded = try store.load().state
+      XCTAssertEqual(reloaded.items.map(\.id), [b, c, a])
+      XCTAssertEqual(reloaded.currentFocusID, b)
+      XCTAssertEqual(reloaded.items.last?.details, "保留")
+    }
   }
 
   func testSchemaOneMigratesLosslesslyWithEmptyArchiveAndSavesSchemaTwo()
@@ -211,6 +250,41 @@ final class JSONStateStoreTests: XCTestCase {
     XCTAssertEqual(result.state, Keep3State())
     XCTAssertNotNil(result.recoveryFileURL)
     XCTAssertNotNil(result.message)
+  }
+
+  @MainActor
+  func testFailedRecoveryCannotOverwriteTheOriginalOnLaterEdits() throws {
+    let original = Data("unreadable state".utf8)
+    let previousBackup = Data("earlier recovery".utf8)
+    let backupURL = directoryURL.appendingPathComponent("state.corrupt-test.json")
+    try original.write(to: stateFileURL)
+    try previousBackup.write(to: backupURL)
+    let model = AppModel(stateStore: makeStore())
+    XCTAssertNotNil(model.persistenceMessage)
+
+    let id = try XCTUnwrap(model.addItem(title: "保留本次编辑"))
+    model.archiveItem(id: id)
+
+    XCTAssertEqual(model.state.archivedItems.first?.id, id)
+    XCTAssertNotNil(model.persistenceMessage)
+    XCTAssertEqual(try Data(contentsOf: stateFileURL), original)
+    XCTAssertEqual(try Data(contentsOf: backupURL), previousBackup)
+  }
+
+  @MainActor
+  func testSuccessfulRecoveryCanSaveANewDocument() throws {
+    let original = Data("unreadable state".utf8)
+    try original.write(to: stateFileURL)
+    let store = makeStore()
+    let model = AppModel(stateStore: store)
+    XCTAssertNotNil(model.persistenceMessage)
+
+    let id = try XCTUnwrap(model.addItem(title: "已安全备份"))
+
+    XCTAssertNil(model.persistenceMessage)
+    XCTAssertEqual(try store.load().state.currentFocusID, id)
+    let backupURL = directoryURL.appendingPathComponent("state.corrupt-test.json")
+    XCTAssertEqual(try Data(contentsOf: backupURL), original)
   }
 
   private func makeStore() -> JSONStateStore {

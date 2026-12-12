@@ -6,6 +6,63 @@ final class Keep3UITests: XCTestCase {
   private var testDirectoryURL: URL!
   private var defaultsSuiteName: String!
 
+  func testFirstLaunchAcceptsReturnWithoutAClickAndClosingLeavesTitleVisible() throws {
+    try launchIsolatedApp(normalLaunch: true)
+    defer { cleanUpIsolatedApp() }
+    XCTAssertTrue(app.textFields["editor.newItemTitle"].waitForExistence(timeout: 2))
+    app.typeText("First glance")
+    app.typeKey(.return, modifierFlags: [])
+    let title = app.buttons["overlay.compact"]
+    XCTAssertTrue(title.waitForExistence(timeout: 3))
+    XCTAssertTrue(title.label.contains("First glance"))
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(app.windows["Keep3"].waitForNonExistence(timeout: 2))
+    XCTAssertTrue(title.exists)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(title.waitForExistence(timeout: 3))
+    XCTAssertFalse(app.windows["Keep3"].exists)
+  }
+
+  func testInvalidDraftSurvivesCardChangesWithoutReplacingTheLastValidSnapshot() throws {
+    try launchIsolatedApp()
+    defer { cleanUpIsolatedApp() }
+    addItem("One")
+    addItem("Two")
+    let title = app.textFields["editor.title"]
+    title.click()
+    title.typeKey("a", modifierFlags: .command)
+    let oversized = String(repeating: "A", count: 61)
+    title.typeText(oversized)
+    let error = app.descendants(matching: .any)["editor.draftError"]
+    XCTAssertTrue(error.waitForExistence(timeout: 2))
+    let lastValid = try Data(contentsOf: stateFileURL())
+    app.buttons["editor.item.1"].click()
+    XCTAssertTrue(error.waitForNonExistence(timeout: 2))
+    app.buttons["editor.item.2"].click()
+    XCTAssertTrue(error.waitForExistence(timeout: 2))
+    XCTAssertEqual(title.value as? String, oversized)
+    XCTAssertEqual(try Data(contentsOf: stateFileURL()), lastValid)
+    title.click()
+    title.typeKey("a", modifierFlags: .command)
+    title.typeText("Corrected")
+    XCTAssertTrue(error.waitForNonExistence(timeout: 2))
+    XCTAssertNotEqual(try Data(contentsOf: stateFileURL()), lastValid)
+  }
+
+  func testEmptyHistoryOffersActiveExportAndOneWayBack() throws {
+    try launchIsolatedApp()
+    defer { cleanUpIsolatedApp() }
+    addItem("Active")
+    app.buttons["editor.history"].click()
+    let back = app.buttons["history.backToEditor"]
+    XCTAssertTrue(back.waitForExistence(timeout: 2))
+    XCTAssertFalse(app.staticTexts["选择一条历史记录"].exists)
+    XCTAssertTrue(app.buttons["history.exportAll"].isEnabled)
+    back.click()
+    XCTAssertTrue(app.windows["Keep3"].buttons["editor.history"].isHittable)
+  }
+
   func testCardEditorShowsLogoAndBrandNameAtMinimumWindowSize()
     throws
   {
@@ -25,7 +82,7 @@ final class Keep3UITests: XCTestCase {
     let brandName = app.staticTexts["editor.brandName"]
     XCTAssertTrue(brandName.exists)
     XCTAssertEqual(valueDescription(of: brandName), "Keep3")
-    XCTAssertTrue(app.staticTexts["把重要的事留在视线里"].exists)
+    XCTAssertTrue(app.staticTexts["现在，先做哪件事？"].exists)
     XCTAssertTrue(app.buttons["editor.history"].exists)
     XCTAssertTrue(app.buttons["editor.settings"].exists)
     XCTAssertFalse(app.radioButtons["设置"].exists)
@@ -75,12 +132,32 @@ final class Keep3UITests: XCTestCase {
     defer { cleanUpIsolatedApp() }
     addItem("Alpha")
     addItem("Beta")
-    app.buttons["editor.toggle.2"].click()
+    XCTAssertFalse(app.descendants(matching: .any)["editor.currentFocus"].exists)
+    XCTAssertFalse(app.buttons["editor.toggle.2"].exists)
+    app.buttons["editor.item.2"].click()
     XCTAssertTrue(app.textFields["editor.title"].waitForNonExistence(timeout: 2))
-    app.buttons["editor.toggle.2"].click()
+    app.buttons["editor.item.2"].coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5))
+      .click()
     XCTAssertTrue(app.textFields["editor.title"].waitForExistence(timeout: 2))
     XCTAssertEqual(app.textFields["editor.title"].value as? String, "Beta")
     XCTAssertTrue(app.buttons["editor.item.1"].label.contains("当前重点"))
+  }
+
+  func testSingleCardCanFoldFromArtworkAndReopenFromTitle() throws {
+    try launchIsolatedApp(existingTitles: ["First"])
+    defer { cleanUpIsolatedApp() }
+    let editor = app.windows["Keep3"]
+    let title = editor.textFields["editor.title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 2))
+    title.click()
+    XCTAssertTrue(title.exists)
+    editor.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.45)).click()
+    XCTAssertTrue(title.waitForNonExistence(timeout: 2))
+    editor.buttons["editor.item.1"].click()
+    XCTAssertTrue(title.waitForExistence(timeout: 2))
+    XCTAssertEqual(title.value as? String, "First")
+    XCTAssertTrue(editor.buttons["editor.item.1"].label.contains("当前重点"))
+    XCTAssertFalse(editor.staticTexts["当前重点"].exists)
   }
 
   func testKeyboardNavigationHasNoVisualStatusAndClearsOnEscape() throws {
@@ -183,27 +260,45 @@ final class Keep3UITests: XCTestCase {
     addItem("Beta")
     addItem("Gamma")
 
-    XCTAssertTrue(app.staticTexts["三件事已全部写下"].exists)
+    XCTAssertTrue(app.staticTexts["editor.count"].exists)
     XCTAssertFalse(app.textFields["editor.newItemTitle"].exists)
 
-    app.buttons["editor.item.3"].click()
-    let makeCurrent = app.buttons["editor.makeCurrent"]
-    XCTAssertTrue(makeCurrent.waitForExistence(timeout: 2))
-    makeCurrent.click()
-    XCTAssertTrue(
-      app.descendants(matching: .any)["editor.currentFocus"]
-        .waitForExistence(timeout: 2)
-    )
-
-    let moveUp = app.buttons["editor.moveUp"]
-    moveUp.click()
-    XCTAssertTrue(moveUp.waitForExistence(timeout: 2))
-    moveUp.click()
+    XCTAssertFalse(app.descendants(matching: .any)["editor.moreActions"].exists)
+    let third = app.buttons["editor.item.3"]
+    let grip = third.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+    grip.click(forDuration: 0.15, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -180)))
 
     let firstItem = app.buttons["editor.item.1"]
     XCTAssertTrue(firstItem.waitForExistence(timeout: 2))
     XCTAssertTrue(firstItem.label.contains("Gamma"))
     XCTAssertTrue(firstItem.label.contains("当前重点"))
+    XCTAssertTrue(app.buttons["editor.item.2"].label.contains("Alpha"))
+    XCTAssertTrue(app.buttons["editor.item.3"].label.contains("Beta"))
+    let firstGrip = firstItem.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    firstGrip.click(forDuration: 0.15, thenDragTo: firstGrip.withOffset(CGVector(dx: 0, dy: 80)))
+    XCTAssertTrue(firstItem.label.contains("Alpha"))
+    XCTAssertTrue(firstItem.label.contains("当前重点"))
+  }
+
+  func testDraggingCollapsedTitleToFirstPromotesItWithoutChangingTheOpenEditor() throws {
+    try launchIsolatedApp(existingTitles: ["First", "Second", "Third"])
+    defer { cleanUpIsolatedApp() }
+    let first = app.buttons["editor.item.1"]
+    let third = app.buttons["editor.item.3"]
+    XCTAssertTrue(third.waitForExistence(timeout: 3))
+    let start = third.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+    let end = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.click(forDuration: 0.18, thenDragTo: end)
+    let promoted = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Third", "当前重点")
+    )["editor.item.1"]
+    XCTAssertTrue(promoted.waitForExistence(timeout: 2), app.debugDescription)
+    XCTAssertTrue(app.buttons["overlay.compact"].label.contains("Third"))
+    XCTAssertEqual(app.textFields["editor.title"].value as? String, "First")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(promoted.waitForExistence(timeout: 3))
+    XCTAssertEqual(app.textFields["editor.title"].value as? String, "Third")
   }
 
   func testArchiveUndoAndReadOnlyHistorySurviveRelaunch() throws {
@@ -211,9 +306,7 @@ final class Keep3UITests: XCTestCase {
     defer { cleanUpIsolatedApp() }
 
     addItem("Archive Me")
-    let archive = app.buttons["editor.archive"]
-    XCTAssertTrue(archive.waitForExistence(timeout: 2))
-    archive.click()
+    pullFirstCard()
 
     let undo = app.buttons["editor.undoArchive"]
     XCTAssertTrue(undo.waitForExistence(timeout: 2), app.debugDescription)
@@ -224,7 +317,7 @@ final class Keep3UITests: XCTestCase {
       ).firstMatch.waitForExistence(timeout: 2)
     )
 
-    app.buttons["editor.archive"].click()
+    pullFirstCard()
     XCTAssertTrue(app.buttons["editor.undoArchive"].waitForExistence(timeout: 2))
     app.terminate()
     app.launch()
@@ -262,7 +355,7 @@ final class Keep3UITests: XCTestCase {
     defer { cleanUpIsolatedApp() }
 
     addItem("Export Failure")
-    app.buttons["editor.archive"].click()
+    pullFirstCard()
     let stateBeforeExport = try Data(contentsOf: stateFileURL())
     app.buttons["editor.history"].click()
 
@@ -276,46 +369,82 @@ final class Keep3UITests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: stateFileURL()), stateBeforeExport)
   }
 
-  func testArchiveUndoCanBeExplicitlyDismissed() throws {
-    try launchIsolatedApp()
+  func testArchiveUndoReplacesCountWithoutAddingAFooterOrMovingCards() throws {
+    try launchIsolatedApp(existingTitles: ["Dismiss Undo", "Remaining"])
     defer { cleanUpIsolatedApp() }
 
-    addItem("Dismiss Undo")
-    app.buttons["editor.archive"].click()
-    let dismiss = app.buttons["editor.dismissArchiveUndo"]
+    let editor = app.windows["Keep3"]
+    let count = editor.staticTexts["editor.count"]
+    XCTAssertTrue(count.waitForExistence(timeout: 2))
+    let headerY = count.frame.midY
+    editor.buttons["editor.item.2"].hover()
+    XCTAssertFalse(editor.buttons["editor.toggleTitle"].exists)
+    XCTAssertFalse(editor.buttons["editor.returnToFocus"].exists)
+    XCTAssertFalse(editor.staticTexts["左右抽出归档"].exists)
+    XCTAssertFalse(editor.staticTexts["关掉窗口，也能在屏幕顶部看到重点。"].exists)
+
+    pullFirstCard()
+    let dismiss = editor.buttons["editor.dismissArchiveUndo"]
     XCTAssertTrue(dismiss.waitForExistence(timeout: 2))
+    XCTAssertTrue(count.waitForNonExistence(timeout: 2))
+    let undo = editor.buttons["editor.undoArchive"]
+    XCTAssertEqual(undo.frame.midY, headerY, accuracy: 2)
+    let card = editor.buttons["editor.item.1"]
+    XCTAssertTrue(card.label.contains("Remaining"))
+    let cardY = card.frame.minY
 
     dismiss.click()
 
-    XCTAssertFalse(app.buttons["editor.undoArchive"].exists)
+    XCTAssertTrue(count.waitForExistence(timeout: 2))
+    XCTAssertTrue(undo.waitForNonExistence(timeout: 2))
+    XCTAssertEqual(card.frame.minY, cardY, accuracy: 1)
     app.buttons["editor.history"].click()
     XCTAssertTrue(app.staticTexts["Dismiss Undo"].waitForExistence(timeout: 2))
   }
 
-  func testPermanentDeletePathsRequireConfirmation() throws {
+  func testShortPullSnapsBackAndShortcutArchivesExpandedCard() throws {
+    try launchIsolatedApp(existingTitles: ["One", "Two"])
+    defer { cleanUpIsolatedApp() }
+    let initial = try Data(contentsOf: stateFileURL())
+    pullFirstCard(distance: 65)
+    XCTAssertFalse(app.buttons["editor.undoArchive"].exists)
+    XCTAssertEqual(try Data(contentsOf: stateFileURL()), initial)
+    app.typeKey("a", modifierFlags: [.shift, .command])
+    XCTAssertTrue(app.buttons["editor.undoArchive"].waitForExistence(timeout: 2))
+    XCTAssertTrue(app.buttons["editor.item.1"].label.contains("Two"))
+    app.buttons["editor.undoArchive"].click()
+    XCTAssertTrue(app.buttons["editor.item.1"].label.contains("One"))
+  }
+
+  func testPullToLeftOnFoldedCardPreservesTheExpandedEditor() throws {
+    try launchIsolatedApp(existingTitles: ["One", "Two", "Three"])
+    defer { cleanUpIsolatedApp() }
+    let third = app.buttons["editor.item.3"]
+    let start = third.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.5))
+    start.click(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: -250, dy: 8)))
+    XCTAssertTrue(app.buttons["editor.undoArchive"].waitForExistence(timeout: 2))
+    XCTAssertEqual(app.textFields["editor.title"].value as? String, "One")
+    XCTAssertFalse(app.buttons["editor.item.3"].exists)
+    app.buttons["editor.undoArchive"].click()
+    XCTAssertTrue(third.waitForExistence(timeout: 2))
+    XCTAssertEqual(app.textFields["editor.title"].value as? String, "One")
+  }
+
+  func testPermanentDeleteIsOnlyAvailableInHistoryAndRequiresConfirmation() throws {
     try launchIsolatedApp()
     defer { cleanUpIsolatedApp() }
-
-    addItem("Delete Active")
-    openActivePermanentDeleteConfirmation()
-    let cancelActive = app.descendants(matching: .any)["editor.cancelDelete"]
-    XCTAssertTrue(cancelActive.waitForExistence(timeout: 2), app.debugDescription)
-    cancelActive.click()
-    XCTAssertTrue(app.buttons["editor.item.1"].label.contains("Delete Active"))
-
-    openActivePermanentDeleteConfirmation()
-    let confirmActive = app.descendants(matching: .any)["editor.confirmDelete"]
-    XCTAssertTrue(confirmActive.waitForExistence(timeout: 2))
-    confirmActive.click()
-    XCTAssertTrue(app.staticTexts["还没有重点"].waitForExistence(timeout: 2))
-
     addItem("Delete History")
-    app.buttons["editor.archive"].click()
+    XCTAssertFalse(app.descendants(matching: .any)["editor.moreActions"].exists)
+    XCTAssertFalse(app.descendants(matching: .any)["editor.permanentDelete"].exists)
+    pullFirstCard()
+    XCTAssertTrue(app.buttons["editor.undoArchive"].waitForExistence(timeout: 2))
     app.buttons["editor.history"].click()
     XCTAssertTrue(app.buttons["history.delete"].waitForExistence(timeout: 2))
     app.buttons["history.delete"].click()
     let cancelHistory = app.descendants(matching: .any)["history.cancelDelete"]
     XCTAssertTrue(cancelHistory.waitForExistence(timeout: 2))
+    XCTAssertTrue(app.staticTexts["永久删除“Delete History”？"].exists)
+    XCTAssertFalse(app.staticTexts["这条记录会从本机永久删除，无法恢复。"].exists)
     cancelHistory.click()
     XCTAssertTrue(app.staticTexts["Delete History"].exists)
 
@@ -324,7 +453,7 @@ final class Keep3UITests: XCTestCase {
     XCTAssertTrue(confirmHistory.waitForExistence(timeout: 2))
     confirmHistory.click()
     XCTAssertTrue(
-      app.staticTexts["还没有历史记录"].waitForExistence(timeout: 2)
+      app.staticTexts["还没有归档的重点"].waitForExistence(timeout: 2)
     )
   }
 
@@ -334,7 +463,7 @@ final class Keep3UITests: XCTestCase {
 
     addItem("Persistent Focus")
     openSettings()
-    openSettingsCategory("rotation")
+    openSettingsCategory("focusSurface")
 
     let automaticRotation = automaticRotationCheckbox()
     XCTAssertTrue(automaticRotation.waitForExistence(timeout: 2))
@@ -347,7 +476,7 @@ final class Keep3UITests: XCTestCase {
     XCTAssertTrue(app.buttons["editor.item.1"].label.contains("Persistent Focus"))
 
     openSettings()
-    openSettingsCategory("rotation")
+    openSettingsCategory("focusSurface")
     XCTAssertEqual(valueDescription(of: automaticRotationCheckbox()), "0")
   }
 
@@ -504,7 +633,8 @@ final class Keep3UITests: XCTestCase {
   {
     try launchIsolatedApp(
       mediaFixture: true,
-      expandedSurface: true
+      expandedSurface: true,
+      existingTitles: ["Focus Returns"]
     )
     defer { cleanUpIsolatedApp() }
 
@@ -520,7 +650,6 @@ final class Keep3UITests: XCTestCase {
       app.staticTexts["Keep3 Fixture 2"].waitForExistence(timeout: 2)
     )
 
-    addItem("Focus Returns")
     openSettings()
     let mediaCategory =
       app.descendants(matching: .any)["settings.category.media"]
@@ -574,23 +703,18 @@ final class Keep3UITests: XCTestCase {
     XCTAssertTrue(calendarEnabled.waitForExistence(timeout: 2))
     calendarEnabled.click()
 
-    XCTAssertTrue(
-      app.buttons["overlay.openItem"].waitForExistence(timeout: 4)
-    )
-    XCTAssertTrue(
-      app.buttons["overlay.openItem"].label.contains("Calendar Fallback")
-    )
+    XCTAssertTrue(app.buttons["overlay.compact"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["overlay.compact"].label.contains("Calendar Fallback"))
   }
 
-  func testRotationResumesAfterPausingMedia() throws {
+  func testPausingKeepsPlayerUntilExplicitReturnResumesRotation() throws {
     try launchIsolatedApp(
       mediaFixture: true,
-      surfaceLevel: "compact"
+      surfaceLevel: "compact",
+      existingTitles: ["Rotation Current", "Rotation Secondary"]
     )
     defer { cleanUpIsolatedApp() }
 
-    addItem("Rotation Current")
-    addItem("Rotation Secondary")
     let compactMedia = app.buttons["media.compact"]
     XCTAssertTrue(compactMedia.waitForExistence(timeout: 4))
     compactMedia.click()
@@ -599,9 +723,9 @@ final class Keep3UITests: XCTestCase {
       app.descendants(matching: .any)["media.action.playPause"]
     XCTAssertTrue(pause.waitForExistence(timeout: 4))
     pause.click()
-    app.windows["Keep3"]
-      .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-      .hover()
+    let back = app.buttons["media.returnToFocus"]
+    XCTAssertTrue(back.waitForExistence(timeout: 2))
+    back.click()
 
     let compactFocus = app.buttons["overlay.compact"]
     XCTAssertTrue(compactFocus.waitForExistence(timeout: 4))
@@ -623,7 +747,9 @@ final class Keep3UITests: XCTestCase {
     calendarFixture: Bool = false,
     updateFixture: Bool = false,
     surfaceLevel: String? = nil,
-    exportFailureFixture: Bool = false
+    exportFailureFixture: Bool = false,
+    normalLaunch: Bool = false,
+    existingTitles: [String] = []
   ) throws {
     continueAfterFailure = false
 
@@ -638,7 +764,18 @@ final class Keep3UITests: XCTestCase {
       testDirectoryURL.appendingPathComponent("state.json")
     defaultsSuiteName = "Keep3UITests.\(identifier)"
 
+    if !existingTitles.isEmpty {
+      let items: [[String: Any]] = existingTitles.map {
+        ["id": UUID().uuidString, "title": $0, "details": "", "subitems": [String]()]
+      }
+      let document: [String: Any] = [
+        "schemaVersion": 2, "items": items, "currentFocusID": try XCTUnwrap(items[0]["id"]),
+        "archivedItems": [Any](),
+      ]
+      try JSONSerialization.data(withJSONObject: document).write(to: stateFileURL)
+    }
     app = XCUIApplication()
+    app.launchEnvironment["KEEP3_UI_TEST_NORMAL_LAUNCH"] = normalLaunch.description
     app.launchEnvironment["KEEP3_UI_TEST_STATE_PATH"] =
       stateFileURL.path
     app.launchEnvironment["KEEP3_UI_TEST_DEFAULTS_SUITE"] = defaultsSuiteName
@@ -700,11 +837,11 @@ final class Keep3UITests: XCTestCase {
     testDirectoryURL.appendingPathComponent("state.json")
   }
 
-  private func openActivePermanentDeleteConfirmation() {
-    app.popUpButtons["editor.moreActions"].click()
-    let delete = app.descendants(matching: .any)["editor.permanentDelete"]
-    XCTAssertTrue(delete.waitForExistence(timeout: 2), app.debugDescription)
-    delete.click()
+  private func pullFirstCard(distance: CGFloat = 250) {
+    let first = app.buttons["editor.item.1"]
+    XCTAssertTrue(first.waitForExistence(timeout: 2))
+    let grip = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+    grip.click(forDuration: 0.15, thenDragTo: grip.withOffset(CGVector(dx: distance, dy: 0)))
   }
 
   private func openSettings() {

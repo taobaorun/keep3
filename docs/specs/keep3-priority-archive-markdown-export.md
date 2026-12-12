@@ -1,9 +1,10 @@
 # Product Contract: Priority Archive and Markdown Export
 
-Status: Aligned on 2026-09-04; implementation not yet planned or started.
+Updated on 2026-12-12 for gesture-based archiving and History-only deletion.
 
-Authority: The user's archive and export request plus the decisions confirmed in
-the 2026-09-04 product-grill conversation.
+The original archive and export decisions were confirmed on 2026-09-04.
+On 2026-12-12 the user chose horizontal card pulls for archiving and limited
+permanent deletion to History.
 
 Product context: [`keep3-mvp.md`](keep3-mvp.md). This focused contract
 supersedes that document's general exclusion of history only for the immutable,
@@ -40,13 +41,12 @@ It does not mean completed, deferred, successful, or abandoned.
   no edit, restore, or reactivate action and archived data remains unchanged
   while it is retained; owner/method: engineering and product owner, UI test
   plus runtime inspection; provenance: explicit user confirmation.
-- **R4 — Make archive the primary removal path.** The active-priority editor
-  presents Archive as its primary removal action. Permanent Delete remains a
-  secondary destructive action and requires confirmation; acceptance: both
-  paths are reachable, visually differentiated, and only permanent deletion
-  presents destructive confirmation; owner/method: product owner and
-  engineering, runtime inspection plus UI test; provenance: confirmed grill
-  decision and existing delete behavior.
+- **R4 — Archive from the editor and delete only from History.** A horizontal
+  pull commits once on release after the archive cue is armed. Returning the
+  card or cancelling preserves the active document. The same action is
+  available by keyboard and through VoiceOver. There is no action menu or
+  permanent deletion on an active card. History asks for confirmation for
+  the specific snapshot selected for deletion.
 - **R5 — Permit immediate correction only.** Immediately after archiving, the
   user has one transient opportunity to undo that archive. Once the transient
   affordance expires or is dismissed, History provides no restore path;
@@ -106,7 +106,7 @@ It does not mean completed, deferred, successful, or abandoned.
 - Archiving an active priority as an immutable local snapshot.
 - A browsable newest-first History surface.
 - Transient undo immediately after archive.
-- Confirmed permanent deletion from either the active set or History.
+- Confirmed permanent deletion from History only.
 - Complete-record and single-history-entry Markdown file export.
 - Persistence compatibility for existing Keep3 installations.
 - Empty, cancellation, write-failure, and relaunch behavior for these flows.
