@@ -3,6 +3,17 @@ import XCTest
 @testable import Keep3
 
 final class Keep3StateTests: XCTestCase {
+  func testSelectingFocusPromotesOnlyThatItemAndMovingItDownPromotesTheNext() throws {
+    let items = try ["A", "B", "C"].map { try FocusItem(title: $0) }
+    var state = try Keep3State(items: items, currentFocusID: items[0].id)
+    try state.setCurrentFocus(id: items[2].id)
+    XCTAssertEqual(state.items, [items[2], items[0], items[1]])
+    XCTAssertEqual(state.currentFocusID, items[2].id)
+    try state.moveItem(id: items[2].id, to: 1)
+    XCTAssertEqual(state.items, [items[0], items[2], items[1]])
+    XCTAssertEqual(state.currentFocusID, items[0].id)
+  }
+
   func testFocusItemAcceptsDocumentedBoundaryLengthsAndTrimsTitle() throws {
     let title = String(repeating: "👨‍👩‍👧‍👦", count: 60)
     let details = String(repeating: "详", count: 500)
@@ -180,11 +191,10 @@ final class Keep3StateTests: XCTestCase {
 
     try state.undoArchive(
       id: archived.id,
-      to: 1,
-      restoringCurrentFocus: true
+      to: 0
     )
 
-    XCTAssertEqual(state.items, [first, second, third])
+    XCTAssertEqual(state.items, [second, first, third])
     XCTAssertEqual(state.currentFocusID, second.id)
     XCTAssertTrue(state.archivedItems.isEmpty)
   }
@@ -282,7 +292,7 @@ final class Keep3StateTests: XCTestCase {
     }
   }
 
-  func testReorderingPreservesIdentityAndCurrentFocus() throws {
+  func testReorderingPreservesIdentityAndMakesFirstItemCurrent() throws {
     let first = try FocusItem(title: "一")
     let second = try FocusItem(title: "二")
     let third = try FocusItem(title: "三")
@@ -294,9 +304,9 @@ final class Keep3StateTests: XCTestCase {
 
     try state.moveItem(id: third.id, to: 0)
 
-    XCTAssertEqual(state.items.map(\.id), [third.id, first.id, second.id])
-    XCTAssertEqual(state.items.map(\.title), ["三", "一", "二"])
-    XCTAssertEqual(state.currentFocusID, second.id)
+    XCTAssertEqual(state.items.map(\.id), [third.id, second.id, first.id])
+    XCTAssertEqual(state.items.map(\.title), ["三", "二", "一"])
+    XCTAssertEqual(state.currentFocusID, third.id)
   }
 
   func testUpdatingItemPreservesIdentityOrderAndCurrentFocus() throws {

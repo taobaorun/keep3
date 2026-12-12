@@ -97,8 +97,11 @@ measures.
 3. Subitems are explanatory text. They have no checked, completed, deferred, or
    progress state.
 4. The user can reorder items.
-5. Reordering changes their secondary rotation order.
-6. When one or more items exist, exactly one is the designated current focus.
+5. Reordering updates the current focus and the secondary rotation order.
+6. The first active item is the designated current focus. Setting another
+   item as current moves it to the front and keeps all other items in their
+   relative order. Older documents load with their chosen focus moved to
+   the front. The next valid edit saves that order in the existing schema.
 7. The first item created becomes the current focus automatically.
 8. If the current-focus item is removed, the first remaining item becomes the
    current focus.
@@ -119,6 +122,13 @@ measures.
 7. Keep3 sends no user content over the network. Its only approved network
    access is version and release metadata plus update archives fetched by the
    Sparkle updater; automatic checks are opt-in.
+8. Invalid edits stay in memory with the corresponding card when switching
+   cards, reordering or closing the editor. Inline feedback identifies the
+   invalid field. Keep3 keeps the last valid version in the document and out
+   of the archive until the draft is corrected. Copy Draft appears beside the
+   validation message.
+9. A failed write can be retried. Quitting with unsaved changes offers a
+   choice between returning to the editor and explicitly discarding them.
 
 ### FR-3: Main Window
 
@@ -130,9 +140,24 @@ measures.
 4. Closing the main window does not quit Keep3 or remove the top surface.
 5. Quitting Keep3 removes the top surface immediately.
 6. Launch-at-login is opt-in and disabled by default.
-7. Launching Keep3 starts the top surface without automatically opening the
-   main editor or Settings window. Explicitly reopening the running application
-   still presents the main window.
+7. The first interactive launch with no saved document opens a single card
+   ready for typing. Return creates the first priority and shows its title.
+   A previous editor visit, an empty saved document, or archived items count
+   as returning use. An interactive launch with unreadable data shows recovery
+   information. Login and service launches stay quiet.
+8. Explicitly reopening Keep3 presents the editor. Opening a card for editing
+   preserves the designated current focus. Click a folded card to open it or
+   its number or illustration to close it. The rank and title share the first
+   row. VoiceOver announces the current focus and the available fold action.
+9. Drag a folded card, rank or illustration vertically to reorder. Other
+   cards make room at the proposed position. Text fields retain native
+   selection and the note editor retains scrolling.
+10. Pull a card left or right until the archive cue fills and release to
+    archive, including when there is only one card. The gesture locks to
+    one axis. Pulling back, releasing early, pressing Escape or losing key
+    focus cancels the pull. Shift-Command-A archives the expanded card.
+    VoiceOver offers archive and reorder actions. Permanent deletion must
+    be confirmed in History.
 
 ### FR-4: Top Surface Placement
 
@@ -161,8 +186,12 @@ measures.
 4. With one item, rotation and manual navigation controls are absent.
 5. With two or three items, a subtle position indicator is available in the
    expanded state.
-6. With zero items, no top surface is shown; opening Keep3 shows the editor's
-   empty state.
+6. With zero items, the priority surface is unavailable. Media and Calendar
+   can remain available independently.
+7. Titles are visible by default. Hiding the title returns Priorities to its
+   hardware level, still available for hover preview. This choice survives
+   relaunch. The active card and its compact display share the same rank and
+   scene color, with a filled marker distinguishing current focus.
 
 ### FR-6: Weighted Rotation
 
@@ -198,28 +227,24 @@ Additional rules:
 
 1. In the default interaction mode, a quick pointer pass does not pause or reset
    rotation.
-2. After a 400-millisecond intentional-hover delay, rotation pauses and the
-   surface expands.
-3. Every expanded surface component collapses to compact when the pointer exits
-   its active frame. Priorities, Media, Calendar, and future component types use
-   the same rule rather than implementing provider-specific dismissal.
-4. Re-entering follows the normal hover or click expansion trigger; an
-   in-progress collapse is never kept alive by stale component state.
+2. Hover previews a hidden title. Clicking opens the current component.
+   Rotation pauses during priority expansion.
+3. When the pointer leaves the active frame, an expanded surface returns to
+   compact, or to hardware level if priority titles are hidden.
+4. A fresh pointer entry follows the active component's current level.
 5. Expanded content displays only the currently visible item:
    - Title
    - Optional description
    - Optional subitems
    - Position indicator such as `1 / 3`
    - Previous and next controls when applicable
-6. Horizontal trackpad swipes, vertical mouse-wheel movement, and previous/next
-   controls browse items.
+6. Horizontal trackpad swipes and previous/next controls browse items.
+   Vertical gestures adjust depth or switch components.
 7. Scroll and swipe thresholds prevent incidental movement from causing more
    than one navigation step.
-8. A preference can replace hover expansion with click expansion. In this mode,
-   clicking the compact surface expands it; clicking the item title in the
-   expanded surface opens the main window.
-9. Expansion and navigation do not activate Keep3 or steal keyboard focus from
-   the frontmost application.
+8. Clicking the title in expanded Priorities opens its card in the editor.
+9. Hover never takes keyboard focus. Explicit activation enables keyboard
+   navigation until dismissal or a change of key window.
 10. Activating the item itself opens the main window; navigation controls do
     not.
 11. Activating keyboard navigation from the top surface does not open the main
@@ -245,8 +270,9 @@ Additional rules:
    than its compact surface, preserving a 16-point centered reveal on each
    edge. On notched displays, its expanded width never contracts below the
    resolved compact width.
-7. The user can adjust background opacity within a range that preserves text
-   contrast.
+7. Settings previews follow the current primary display. Notched widths use
+   the camera housing and available title space. Floating displays have an
+   independent width and adjustable background opacity.
 8. Appearance follows the system light/dark appearance.
 
 ### FR-9: Accessibility
@@ -335,14 +361,15 @@ Additional rules:
 1. The ordered initial components are priorities, media, and Calendar;
    unavailable components are skipped.
 2. A manual component selection is not overridden by media progress snapshots.
-   Media pause, exit, or session loss returns to the latest designated priority.
+   Pausing keeps the player available. When priorities exist, the expanded
+   player's return action selects them directly and leaves playback unchanged.
+   Player exit or session loss restores an available component.
 3. A notched display has hardware-aligned, compact, and expanded levels.
    Hover previews compact, click expands, and deliberate vertical gestures
    advance depth. From expanded Media, Up collapses to compact Media while Down
    selects the next available component in compact; expanded non-media
    components retain their established directional component navigation.
-   Pointer exit collapses every expanded component to compact using the shared
-   surface motion contract.
+   Pointer exit follows FR-7.
 4. Calendar is disabled by default, requests EventKit access only from Settings,
    keeps no event persistence, and publishes at most five non-cancelled
    title/time projections from the next 24 hours.

@@ -105,9 +105,44 @@ verify this behavior manually:
    and confirm neither the editor nor Settings window opens.
 8. Confirm arrow-key navigation still works after that click, then press Escape
    and verify focus returns to the previously active application.
-9. Quit and relaunch Keep3 and confirm the top surface starts without an editor
-   or Settings window; explicitly reopen the running app from the Dock and
-   confirm the main window appears.
+9. With an existing document, quit and relaunch Keep3. Confirm that the top
+   surface starts without an editor or Settings window. Reopen the running
+   app from the Dock and confirm that the main window appears.
+
+## First use and title visibility
+
+1. Use a fresh state path and preferences suite. Launch without the UI test
+   shortcut that opens the editor. Type a priority immediately, press Return,
+   and close the window. Verify that the title remains visible and opens
+   the same card from the expanded surface.
+2. Hide the title, relaunch and confirm the choice survives. Hover to preview,
+   then leave the surface. Check the menu bar hit region after keyboard exit.
+3. Click the second card to open it. Click its number or illustration to
+   fold it and ensure the first card is still current. Check that the title
+   and notes remain editable. Move the second card to the top by dragging
+   its title. Verify that it becomes current. Drag the third card
+   to the top, check the live insertion preview and cancel with Escape.
+   Repeat and release. The new first card must become current in the editor
+   and top surface, retain its artwork and keep its position on relaunch.
+   Verify that moving the first card down promotes the next card.
+4. Replace a short note with 507 characters. Verify that the seven-character
+   excess is shown, switching cards retains the draft, and the stored version
+   is unchanged. Cancel Quit and verify the affected card reopens. Correct
+   the draft to 500 characters, then check the saved document after restart.
+5. With no archive, open History, export all active priorities and return to
+   the cards. Try a short horizontal drag, pull past the threshold and back,
+   and cancel with Escape. Check that each leaves the document unchanged.
+   Pull left or right past the threshold and release. Verify exactly one
+   archive, then undo. Repeat on a single card and with Shift-Command-A.
+   Check that only History offers permanent deletion, and test both cancel
+   and confirm on a sample snapshot.
+6. Change the primary display. On a notch, check all three effective widths
+   against the preview. On an external display check the independent floating
+   width. Switch appearances with a note selected and verify text contrast
+   and selection.
+7. From expanded Media, use the return action with priorities and Calendar
+   both available. Verify that the action goes directly to the current
+   priority without sending a playback command.
 
 ## Paused media availability follow-up
 

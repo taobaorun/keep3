@@ -6,15 +6,40 @@ All notable user-facing changes to Keep3 are recorded here.
 
 ### Changed
 
-- Edit priorities directly in three illustrated cards. Expand a card to write,
-  drag its number or use the arrows to reorder, and choose the current focus
-  independently of priority order.
+- Start typing in the first card on a fresh launch. Press Return to see your
+  priority at the top of the screen. Keep3 remembers if you hide the title.
+- The first card is always the current focus. Drag a folded card, number
+  or illustration vertically to reorder. Release to save or press Escape
+  to cancel.
+- Pull a card left or right until the archive indicator fills, then release.
+  Pull back or press Escape to cancel. Shift-Command-A archives the expanded
+  card. Undo appears in the editor header for eight seconds.
+- Cards fill the space previously used for tips. The top display and Settings
+  still let you hide the title. Delete and quit confirmations are shorter.
+- Cards no longer have a More menu. Permanent deletion is available only
+  in History and requires confirmation.
+- Click anywhere on a folded card to edit it. Click the number or illustration
+  to fold it again. Opening a card preserves the current focus.
+- Return to your priorities from the expanded player without interrupting
+  playback. The current card and its top display share a number and color.
+- Preview the top display on the current screen and set rotation in the same
+  pane. Notched and floating displays keep separate width preferences.
+- Export active priorities from History even before the first archive.
 - Notes grow with the text and scroll with the card. Numbered lines use hanging
   indents. Return continues a list and a second Return ends it.
 - Open cards, History, and Settings in separate windows with Command-1,
   Command-2, and Command-comma.
-- Card transitions distinguish reordering, archiving, restoring, and deleting.
-  Turn them off in Interaction settings or use macOS Reduce Motion.
+- A soft shadow follows the card as you drag. Neighbouring cards make
+  room for the drop. Turn off motion in Interaction settings or use
+  macOS Reduce Motion.
+
+### Fixed
+
+- Over-limit edits stay with the card while Keep3 is running. Copy the draft
+  or correct it before archiving. Keep3 checks for unsaved changes before
+  quitting and offers a retry when a local write fails.
+- Notes and the surrounding window now update together when switching between
+  light and dark appearances.
 
 ## [1.0.5] - 2026-09-05
 

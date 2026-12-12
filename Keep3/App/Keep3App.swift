@@ -67,7 +67,7 @@ private struct AppCommands: Commands {
 
   var body: some Commands {
     CommandGroup(replacing: .appSettings) {
-      Button("Settings…", action: onOpenSettings)
+      Button("设置…", action: onOpenSettings)
         .keyboardShortcut(",", modifiers: .command)
     }
 
@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private let mediaPreferences = AppDelegate.makeMediaPreferences()
   private let calendarPreferences = AppDelegate.makeCalendarPreferences()
   private let launchAtLoginController = LaunchAtLoginController.live()
-  private let topSurfaceController = TopSurfaceController()
+  private lazy var topSurfaceController = TopSurfaceController(actions: surfaceActions)
   private let mediaPlayerApplicationActivator =
     MediaPlayerApplicationActivator.live
   private let surfaceHapticFeedback = AppKitSurfaceHapticFeedback()
@@ -188,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   )
   private lazy var surfaceNavigationCoordinator =
     SurfaceNavigationCoordinator(
+      showsFocusTitle: preferences.showsFocusTitle,
       onStateChange: { [weak self] state in
         self?.handleNavigationState(state)
       }
@@ -221,6 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    let backgroundLaunch = Self.isBackgroundLaunch(NSAppleEventManager.shared().currentAppleEvent)
     displayLifecycleObserver.start()
     workspaceApplicationObserver.start()
     calendarStoreObserver = NotificationCenter.default.addObserver(
@@ -249,13 +251,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     appModel.onStateChange = { [weak self] state in
       self?.update(state)
     }
+    appModel.onShowPriorities = { [weak self] in self?.showPriorities() }
     update(appModel.state)
     applyMediaPreferences()
     applyCalendarPreferences()
     applyUITestSurfaceLevel()
-    if ProcessInfo.processInfo.environment["KEEP3_UI_TEST_STATE_PATH"] != nil {
+    let environment = ProcessInfo.processInfo.environment
+    let isolated = environment["KEEP3_UI_TEST_STATE_PATH"] != nil
+    let testing = !isolated && environment["XCTestConfigurationFilePath"] != nil
+    let opensForTest = isolated && environment["KEEP3_UI_TEST_NORMAL_LAUNCH"] != "true"
+    let firstCard = preferences.shouldOpenFirstCard(
+      isNewDocument: appModel.isNewDocument, backgroundLaunch: backgroundLaunch || testing)
+    let needsRecovery = !backgroundLaunch && !testing && appModel.persistenceMessage != nil
+    if firstCard || needsRecovery || opensForTest {
       editorWindowController.showEditor(activate: false)
     }
+  }
+
+  static func isBackgroundLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
+    guard let event else { return false }
+    let reason = event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
+    return [keyAELaunchedAsLogInItem, keyAELaunchedAsServiceItem].contains {
+      event.paramDescriptor(forKeyword: $0) != nil || reason == $0
+    }
+  }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    appModel.retrySave()
+    guard appModel.hasPendingInput || appModel.hasUnsavedState else { return .terminateNow }
+    let alert = NSAlert()
+    alert.messageText = "有未保存的更改"
+    alert.addButton(withTitle: "继续编辑")
+    alert.addButton(withTitle: "放弃并退出").hasDestructiveAction = true
+    if alert.runModal() == .alertSecondButtonReturn { return .terminateNow }
+    if let item = appModel.state.items.first(where: { appModel.unsavedCards[$0.id] != nil }) {
+      appModel.selectItem(id: item.id)
+    }
+    openCards()
+    return .terminateCancel
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(
@@ -334,6 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func applyPreferences() {
+    surfaceNavigationCoordinator.setShowsFocusTitle(preferences.showsFocusTitle)
     guard isSurfaceAvailable else {
       return
     }
@@ -467,23 +501,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   ) {
     switch presentation {
     case .hidden:
-      let mediaSessionID = sourceMediaPayload?.sessionID
-      sourceFocusPayload = nil
-      sourceMediaPayload = nil
-      if let mediaSessionID {
-        surfaceNavigationCoordinator.endMediaSession(mediaSessionID)
-      } else {
-        renderSelectedSurface()
-      }
+      presentPriorities(nil)
     case .focus(let payload):
-      let mediaSessionID = sourceMediaPayload?.sessionID
-      sourceFocusPayload = payload
-      sourceMediaPayload = nil
-      if let mediaSessionID {
-        surfaceNavigationCoordinator.endMediaSession(mediaSessionID)
-      } else {
-        renderSelectedSurface()
-      }
+      presentPriorities(payload)
     case .media(let payload):
       let isNewSession = sourceMediaPayload?.sessionID != payload.sessionID
       let didStartPlaying =
@@ -506,6 +526,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     case .calendar:
       break
+    }
+  }
+
+  private func presentPriorities(_ payload: FocusSurfacePayload?) {
+    let previousSessionID = sourceMediaPayload?.sessionID
+    sourceFocusPayload = payload
+    sourceMediaPayload = nil
+    if let previousSessionID {
+      surfaceNavigationCoordinator.endMediaSession(previousSessionID)
+    } else {
+      renderSelectedSurface()
     }
   }
 
@@ -535,6 +566,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func handleNavigationState(_ state: SurfaceNavigationState) {
+    appModel.surfaceSelected(state.selectedComponent)
+    if state.selectedComponent == .priorities, state.transitionCause == .gesture,
+      state.level != .expanded, state.availableComponents.contains(.priorities)
+    {
+      preferences.setShowsFocusTitle(state.level == .compact)
+    }
     let isFocusExpanded =
       state.selectedComponent == .priorities
       && state.level == .expanded
@@ -555,19 +592,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func renderSelectedSurface() {
+    defer { synchronizeSurfaceGestureContext() }
     let navigation = surfaceNavigationCoordinator.state
     guard isSurfaceAvailable, navigation.isPresented else {
       topSurfaceController.remove()
-      synchronizeSurfaceGestureContext()
       return
     }
 
     let level = navigation.effectiveLevel
+    let expansionReason: SurfaceExpansionReason =
+      navigation.isHoverPreviewed ? .hover : level == .expanded ? .manual : .none
     switch navigation.selectedComponent {
     case .priorities:
       guard let sourceFocusPayload else {
         topSurfaceController.remove()
-        synchronizeSurfaceGestureContext()
         return
       }
       renderFocus(
@@ -576,9 +614,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           isExpanded: level == .expanded,
           level: level,
           revision: sourceFocusPayload.revision,
-          expansionReason:
-            navigation.isHoverPreviewed
-            ? .hover : level == .expanded ? .manual : .none,
+          expansionReason: expansionReason,
           isHovered: navigation.isHovering,
           navigationContext: navigation.navigationContext
         )
@@ -586,42 +622,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case .media:
       guard let sourceMediaPayload else {
         topSurfaceController.remove()
-        synchronizeSurfaceGestureContext()
         return
       }
-      renderMedia(
-        MediaSurfacePayload(
-          sessionID: sourceMediaPayload.sessionID,
-          contentRevision: sourceMediaPayload.contentRevision,
-          artworkRevision: sourceMediaPayload.artworkRevision,
-          isExpanded: level == .expanded,
-          level: level,
-          areControlsEnabled: sourceMediaPayload.areControlsEnabled,
-          session: sourceMediaPayload.session,
-          playbackState: sourceMediaPayload.playbackState,
-          capabilityRevision: sourceMediaPayload.capabilityRevision,
-          expansionReason:
-            navigation.isHoverPreviewed
-            ? .hover : level == .expanded ? .manual : .none,
-          appearance: sourceMediaPayload.appearance,
-          trackChangeDirection: sourceMediaPayload.trackChangeDirection,
-          trackPeek: sourceMediaPayload.trackPeek,
-          isHovered: navigation.isHovering,
-          navigationContext: navigation.navigationContext
-        )
+      let media = MediaSurfacePayload(
+        sessionID: sourceMediaPayload.sessionID,
+        contentRevision: sourceMediaPayload.contentRevision,
+        artworkRevision: sourceMediaPayload.artworkRevision,
+        isExpanded: level == .expanded,
+        level: level,
+        areControlsEnabled: sourceMediaPayload.areControlsEnabled,
+        session: sourceMediaPayload.session,
+        playbackState: sourceMediaPayload.playbackState,
+        capabilityRevision: sourceMediaPayload.capabilityRevision,
+        expansionReason: expansionReason,
+        appearance: sourceMediaPayload.appearance,
+        trackChangeDirection: sourceMediaPayload.trackChangeDirection,
+        trackPeek: sourceMediaPayload.trackPeek,
+        isHovered: navigation.isHovering,
+        navigationContext: navigation.navigationContext
       )
+      topSurfaceController.showOnPrimaryDisplay(.media(media), focusMetrics: surfaceMetrics)
     case .calendar:
-      renderCalendar(
-        CalendarSurfacePayload(
-          state: calendarState,
-          level: level,
-          revision: calendarRevision,
-          isHovered: navigation.isHovering,
-          navigationContext: navigation.navigationContext
-        )
+      let calendar = CalendarSurfacePayload(
+        state: calendarState,
+        level: level,
+        revision: calendarRevision,
+        isHovered: navigation.isHovering,
+        navigationContext: navigation.navigationContext
       )
+      topSurfaceController.showOnPrimaryDisplay(.calendar(calendar), focusMetrics: surfaceMetrics)
     }
-    synchronizeSurfaceGestureContext()
   }
 
   private func synchronizeSurfaceGestureContext() {
@@ -647,31 +677,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func renderFocus(_ payload: FocusSurfacePayload) {
-    guard isSurfaceAvailable,
-      let id = payload.visibleItemID,
-      let position = state.items.firstIndex(where: { $0.id == id }),
-      let item = state.items.first(where: { $0.id == id })
+    guard let id = payload.visibleItemID,
+      let position = state.items.firstIndex(where: { $0.id == id })
     else {
       topSurfaceController.remove()
       return
     }
 
     let content = TopSurfaceContent(
-      item: item,
+      item: state.items[position],
       position: position + 1,
       itemCount: state.items.count,
       isCurrentFocus: id == state.currentFocusID,
       presentation: payload,
+      scene: appModel.scenes[id],
       appearance: SurfaceAppearance(
         backgroundOpacity: preferences.backgroundOpacity,
         itemSwitchEffect: preferences.itemSwitchEffect
       )
     )
     topSurfaceController.showOnPrimaryDisplay(
-      content: content,
-      metrics: focusSurfaceMetrics(for: content),
+      .focus(content), focusMetrics: focusSurfaceMetrics(for: content)
+    )
+  }
+
+  private var surfaceActions: TopSurfaceActions {
+    TopSurfaceActions(
       onHoverChanged: { [weak self] isInside in
-        self?.handleSurfaceHoverChange(isInside)
+        self?.surfaceNavigationCoordinator.setHovering(isInside)
       },
       onScroll: { [weak self] event in
         self?.handleSurfaceScroll(event)
@@ -688,7 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       onDismiss: { [weak self] in
         self?.dismissSurfaceNavigation()
       },
-      onNavigate: { [weak self] direction in
+      onBrowse: { [weak self] direction in
         self?.interactionModel.browse(direction)
       },
       onOpenItem: { [weak self] in
@@ -708,88 +741,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           .performActionWithoutRestoringPreviousApplication {
             self.editorWindowController.showEditor()
           }
-      }
-    )
-  }
-
-  private func renderMedia(_ payload: MediaSurfacePayload) {
-    guard isSurfaceAvailable else {
-      topSurfaceController.remove()
-      return
-    }
-    topSurfaceController.showMediaOnPrimaryDisplay(
-      payload: payload,
-      focusMetrics: surfaceMetrics,
-      onHoverChanged: { [weak self] isInside in
-        self?.handleSurfaceHoverChange(isInside)
       },
-      onScroll: { [weak self] event in
-        self?.handleSurfaceScroll(event)
-      },
-      onActivateSurface: { [weak self] in
-        self?.activateSurfaceForKeyboardNavigation()
-      },
-      onRequestKeyboardNavigation: { [weak self] in
-        self?.topSurfaceController.beginKeyboardNavigation()
-      },
-      onSurfaceNavigation: { [weak self] intent in
-        self?.surfaceNavigationCoordinator.apply(intent)
-      },
-      onDismiss: { [weak self] in
+      onShowPriorities: { [weak self] in self?.showPriorities() },
+      onHideTitle: { [weak self] in
+        self?.preferences.setShowsFocusTitle(false)
         self?.dismissSurfaceNavigation()
       },
-      onNavigate: { [weak self] direction in
-        self?.handleMediaAction(
-          direction == .previous ? .previous : .next
-        )
-      },
-      onAction: { [weak self] action in
+      onMediaAction: { [weak self] action in
         self?.handleMediaAction(action)
       }
     )
   }
 
-  private func renderCalendar(_ payload: CalendarSurfacePayload) {
-    guard isSurfaceAvailable else {
-      topSurfaceController.remove()
-      return
-    }
-    topSurfaceController.showCalendarOnPrimaryDisplay(
-      payload: payload,
-      metrics: surfaceMetrics,
-      onHoverChanged: { [weak self] isInside in
-        self?.handleSurfaceHoverChange(isInside)
-      },
-      onScroll: { [weak self] event in
-        self?.handleSurfaceScroll(event)
-      },
-      onActivateSurface: { [weak self] in
-        self?.activateSurfaceForKeyboardNavigation()
-      },
-      onRequestKeyboardNavigation: { [weak self] in
-        self?.topSurfaceController.beginKeyboardNavigation()
-      },
-      onSurfaceNavigation: { [weak self] intent in
-        self?.surfaceNavigationCoordinator.apply(intent)
-      },
-      onDismiss: { [weak self] in
-        self?.dismissSurfaceNavigation()
-      }
-    )
+  private func dismissSurfaceNavigation() {
+    surfaceNavigationCoordinator.dismissExpansion()
+    topSurfaceController.endKeyboardNavigation()
+    // While the panel owned the keyboard a hardware-level surface kept its
+    // compact hit region. Return the space to the menu bar when dismissing.
+    if surfaceNavigationCoordinator.state.effectiveLevel == .hardware { renderSelectedSurface() }
   }
 
-  private func dismissSurfaceNavigation() {
-    surfaceNavigationCoordinator.setLevel(.compact, cause: .keyboard)
+  private func showPriorities() {
+    guard !state.items.isEmpty else { return }
+    surfaceNavigationCoordinator.returnToPriorities()
     topSurfaceController.endKeyboardNavigation()
   }
 
   private func activateSurfaceForKeyboardNavigation() {
     topSurfaceController.beginKeyboardNavigation()
     surfaceNavigationCoordinator.setLevel(.expanded, cause: .keyboard)
-  }
-
-  private func handleSurfaceHoverChange(_ isInside: Bool) {
-    surfaceNavigationCoordinator.setHovering(isInside)
   }
 
   private func handlePendingMediaActionChange(
@@ -1019,19 +999,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private var surfaceMetrics: SurfaceMetrics {
-    SurfaceMetrics.focus(
-      compactWidth: preferences.capsuleWidth,
-      contentClass: .supportingContent
-    )
+    preferences.focusMetrics(on: NSScreen.screens.first.map(DisplayDescriptor.init(screen:)))
   }
 
   private func focusSurfaceMetrics(
     for content: TopSurfaceContent
   ) -> SurfaceMetrics {
-    SurfaceMetrics.focus(
-      compactWidth: preferences.capsuleWidth,
-      contentClass: content.expandedContentClass
-    )
+    preferences.focusMetrics(
+      on: NSScreen.screens.first.map(DisplayDescriptor.init(screen:)),
+      contentClass: content.expandedContentClass)
   }
 
   private static func makeAppModel() -> AppModel {

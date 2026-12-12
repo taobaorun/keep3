@@ -10,9 +10,26 @@ enum FocusItemSwitchEffect: String, CaseIterable, Sendable {
   case cardFlip
 }
 
+enum NotchedWidth: String, CaseIterable {
+  case compact
+  case standard
+  case wide
+
+  func width(in range: ClosedRange<CGFloat>) -> CGFloat {
+    switch self {
+    case .compact: range.lowerBound
+    case .standard: ((range.lowerBound + range.upperBound) / 2).rounded().clamped(to: range)
+    case .wide: range.upperBound
+    }
+  }
+}
+
 @MainActor
 final class AppPreferences: ObservableObject {
   private enum Key {
+    static let didOpenEditor = "didOpenEditor"
+    static let showsFocusTitle = "showsFocusTitle"
+    static let notchedWidth = "notchedWidth"
     static let isAutomaticRotationEnabled = "isAutomaticRotationEnabled"
     static let currentFocusDuration = "currentFocusDuration"
     static let secondaryDuration = "secondaryDuration"
@@ -23,7 +40,7 @@ final class AppPreferences: ObservableObject {
     static let itemSwitchEffect = "itemSwitchEffect"
   }
 
-  static let capsuleWidthRange = 240.0...420.0
+  static let capsuleWidthRange = SurfaceMetrics.focusCompactWidthRange
   static let backgroundOpacityRange = 0.78...1.0
 
   @Published private(set) var isAutomaticRotationEnabled: Bool
@@ -31,6 +48,8 @@ final class AppPreferences: ObservableObject {
   @Published private(set) var secondaryDuration: TimeInterval
   @Published private(set) var expansionTrigger: SurfaceExpansionTrigger
   @Published private(set) var capsuleWidth: Double
+  @Published private(set) var showsFocusTitle: Bool
+  @Published private(set) var notchedWidth: NotchedWidth
   @Published private(set) var backgroundOpacity: Double
   @Published private(set) var isCardMotionEnabled: Bool
   @Published private(set) var itemSwitchEffect: FocusItemSwitchEffect
@@ -41,6 +60,10 @@ final class AppPreferences: ObservableObject {
 
   init(defaults: UserDefaults) {
     self.defaults = defaults
+    showsFocusTitle = defaults.object(forKey: Key.showsFocusTitle) as? Bool ?? true
+    notchedWidth =
+      defaults.string(forKey: Key.notchedWidth)
+      .flatMap(NotchedWidth.init(rawValue:)) ?? .standard
     isAutomaticRotationEnabled =
       defaults.object(forKey: Key.isAutomaticRotationEnabled) as? Bool ?? true
     currentFocusDuration =
@@ -66,6 +89,31 @@ final class AppPreferences: ObservableObject {
 
   static func live() -> AppPreferences {
     AppPreferences(defaults: .standard)
+  }
+
+  func shouldOpenFirstCard(isNewDocument: Bool, backgroundLaunch: Bool) -> Bool {
+    isNewDocument && !backgroundLaunch && !defaults.bool(forKey: Key.didOpenEditor)
+  }
+
+  func markEditorOpened() {
+    defaults.set(true, forKey: Key.didOpenEditor)
+  }
+
+  func setShowsFocusTitle(_ visible: Bool) {
+    update(\.showsFocusTitle, value: visible, key: Key.showsFocusTitle)
+  }
+
+  func setNotchedWidth(_ width: NotchedWidth) {
+    update(\.notchedWidth, value: width, key: Key.notchedWidth, storedValue: width.rawValue)
+  }
+
+  func focusMetrics(
+    on display: DisplayDescriptor?, contentClass: FocusExpandedContentClass = .supportingContent
+  ) -> SurfaceMetrics {
+    let range = display.flatMap { DisplayGeometry(descriptor: $0).focusWidthRange }
+    return .focus(
+      compactWidth: range.map { notchedWidth.width(in: $0) } ?? capsuleWidth,
+      contentClass: contentClass, attached: range != nil)
   }
 
   var rotationDurations: RotationDurations {

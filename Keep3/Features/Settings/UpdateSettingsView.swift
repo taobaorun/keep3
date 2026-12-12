@@ -16,24 +16,23 @@ struct UpdateSettingsView: View {
           .accessibilityIdentifier("settings.updates.checkNow")
           .accessibilityLabel("检查 Keep3 更新")
 
-          Text(updateController.status.message)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .contentTransition(.opacity)
-            .animation(
-              InteractionMotion.strongEaseOut(
-                duration:
-                  reduceMotion
-                  ? InteractionMotion.reducedMotionDuration
-                  : InteractionMotion.stateChangeDuration
-              ),
-              value: updateController.status
-            )
-            .accessibilityIdentifier("settings.updates.status")
-            .accessibilityLabel(
-              "更新状态：\(updateController.status.message)"
-            )
+          if updateController.status != .ready {
+            Text(updateController.status.message)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .contentTransition(.opacity)
+              .transition(.opacity)
+              .accessibilityIdentifier("settings.updates.status")
+              .accessibilityLabel("更新状态：\(updateController.status.message)")
+          }
         }
+        .animation(
+          InteractionMotion.strongEaseOut(
+            duration: reduceMotion
+              ? InteractionMotion.reducedMotionDuration : InteractionMotion.stateChangeDuration
+          ),
+          value: updateController.status
+        )
 
         Toggle(
           "自动检查更新",
@@ -60,13 +59,7 @@ struct UpdateSettingsView: View {
         .accessibilityIdentifier("settings.updates.automaticDownloads")
         .accessibilityLabel("自动下载 Keep3 更新")
 
-        if !updateController.automaticallyChecksForUpdates {
-          Text("启用自动检查后，才能选择自动下载更新。")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-
-        Text("更新请求只包含版本检查和下载所需的信息，不会上传你的重点、媒体或日历内容。")
+        Text("检查更新不会上传个人内容。")
           .font(.caption)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)

@@ -3,7 +3,6 @@ import SwiftUI
 enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
   case general
   case focusSurface
-  case rotation
   case interaction
   case media
   case calendar
@@ -13,11 +12,10 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
   var title: String {
     switch self {
     case .general: "通用"
-    case .focusSurface: "Focus Surface"
-    case .rotation: "轮播"
+    case .focusSurface: "屏幕顶部"
     case .interaction: "交互"
-    case .media: "Media"
-    case .calendar: "Calendar"
+    case .media: "正在播放"
+    case .calendar: "日历"
     }
   }
 
@@ -25,7 +23,6 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
     switch self {
     case .general: "gearshape"
     case .focusSurface: "rectangle.topthird.inset.filled"
-    case .rotation: "arrow.triangle.2.circlepath"
     case .interaction: "hand.tap"
     case .media: "music.note"
     case .calendar: "calendar"

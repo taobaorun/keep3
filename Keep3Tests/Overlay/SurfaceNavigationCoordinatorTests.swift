@@ -4,6 +4,72 @@ import XCTest
 
 @MainActor
 final class SurfaceNavigationCoordinatorTests: XCTestCase {
+  func testEmptyingTheLastCardClearsExpansionAndHonorsVisibilityChangedWhileEmpty() {
+    let coordinator = SurfaceNavigationCoordinator()
+    coordinator.setAvailability(true, for: .priorities)
+    coordinator.setLevel(.expanded)
+    coordinator.setAvailability(false, for: .priorities)
+    coordinator.setShowsFocusTitle(false)
+    coordinator.setAvailability(true, for: .priorities)
+    XCTAssertEqual(coordinator.state.effectiveLevel, .hardware)
+    coordinator.setShowsFocusTitle(true)
+    coordinator.setLevel(.expanded)
+    coordinator.setAvailability(false, for: .priorities)
+    coordinator.setAvailability(true, for: .priorities)
+    XCTAssertEqual(coordinator.state.level, .compact)
+  }
+
+  func testFirstPriorityStaysVisibleWhenPointerLeaves() {
+    let coordinator = SurfaceNavigationCoordinator()
+    coordinator.setAvailability(true, for: .priorities)
+    XCTAssertEqual(coordinator.state.level, .compact)
+    coordinator.setHovering(true)
+    coordinator.setHovering(false)
+    XCTAssertEqual(coordinator.state.effectiveLevel, .compact)
+  }
+
+  func testHiddenTitleIsRestoredAfterHoverKeyboardAndMediaExit() {
+    let coordinator = SurfaceNavigationCoordinator(showsFocusTitle: false)
+    coordinator.setAvailability(true, for: .priorities)
+    XCTAssertEqual(coordinator.state.level, .hardware)
+    coordinator.setHovering(true)
+    XCTAssertEqual(coordinator.state.effectiveLevel, .compact)
+    coordinator.setHovering(false)
+    XCTAssertEqual(coordinator.state.effectiveLevel, .hardware)
+    coordinator.setLevel(.expanded)
+    coordinator.dismissExpansion()
+    XCTAssertEqual(coordinator.state.effectiveLevel, .hardware)
+    coordinator.setLevel(.expanded)
+    coordinator.setHovering(false)
+    XCTAssertEqual(coordinator.state.level, .hardware)
+    coordinator.beginMediaSession("music")
+    coordinator.endMediaSession("music")
+    XCTAssertEqual(coordinator.state.level, .hardware)
+    coordinator.setShowsFocusTitle(true)
+    XCTAssertEqual(coordinator.state.level, .compact)
+  }
+
+  func testExplicitReturnFromPlayerSkipsCalendarAndKeepsPlaybackAvailable() {
+    var updates: [SurfaceNavigationState] = []
+    let coordinator = SurfaceNavigationCoordinator { updates.append($0) }
+    coordinator.beginMediaSession("music")
+    coordinator.returnToPriorities()
+    XCTAssertEqual(coordinator.state.selectedComponent, .media)
+    coordinator.setAvailability(true, for: .calendar)
+    coordinator.setAvailability(true, for: .priorities)
+    coordinator.setLevel(.expanded)
+    let before = updates.count
+    coordinator.returnToPriorities()
+    XCTAssertEqual(updates.count, before + 1)
+    XCTAssertEqual(coordinator.state.level, .compact)
+    XCTAssertEqual(coordinator.state.selectionSource, .manual)
+    coordinator.beginMediaSession("music")
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    XCTAssertTrue(coordinator.isAvailable(.media))
+    coordinator.beginMediaSession("new player")
+    XCTAssertEqual(coordinator.state.selectedComponent, .media)
+  }
+
   func testNewMediaSessionAutoSelectsOnceAndManualSelectionWinsWithinSession() {
     var states: [SurfaceNavigationState] = []
     let coordinator = SurfaceNavigationCoordinator(
@@ -196,8 +262,9 @@ final class SurfaceNavigationCoordinatorTests: XCTestCase {
     )
     coordinator.setAvailability(true, for: .priorities)
     coordinator.setAvailability(true, for: .media)
+    XCTAssertEqual(coordinator.state.level, .compact)
     coordinator.apply(.advanceDepth)
-    coordinator.apply(.advanceDepth)
+    XCTAssertEqual(coordinator.state.level, .expanded)
     let publicationCount = states.count
 
     coordinator.apply(.nextComponent)

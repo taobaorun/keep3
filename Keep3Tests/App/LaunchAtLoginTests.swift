@@ -1,9 +1,25 @@
+import AppKit
 import XCTest
 
 @testable import Keep3
 
 @MainActor
 final class LaunchAtLoginTests: XCTestCase {
+  func testLoginAndServiceAppleEventsDoNotOpenTheFirstCard() {
+    let event = NSAppleEventDescriptor(
+      eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEOpenApplication),
+      targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
+      transactionID: AETransactionID(kAnyTransactionID))
+    XCTAssertFalse(AppDelegate.isBackgroundLaunch(event))
+    XCTAssertFalse(AppDelegate.isBackgroundLaunch(nil))
+    event.setParam(
+      NSAppleEventDescriptor(enumCode: keyAELaunchedAsLogInItem), forKeyword: keyAEPropData)
+    XCTAssertTrue(AppDelegate.isBackgroundLaunch(event))
+    event.removeParamDescriptor(withKeyword: keyAEPropData)
+    event.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: keyAELaunchedAsServiceItem)
+    XCTAssertTrue(AppDelegate.isBackgroundLaunch(event))
+  }
+
   func testInitialStateReflectsServiceRegistration() {
     let enabled = LaunchAtLoginController(
       service: FakeLaunchAtLoginService(status: .enabled)

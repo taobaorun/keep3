@@ -64,6 +64,7 @@ enum SurfacePlacement: Equatable {
 }
 
 struct SurfaceMetrics: Equatable {
+  static let focusCompactWidthRange = 240.0...420.0
   static let mediaNotchedWingWidth: CGFloat = 44
   static let mediaQuickPeekAdditionalHeight: CGFloat = 32
   static let focusExpandedHorizontalGrowth: CGFloat = 32
@@ -142,7 +143,8 @@ struct SurfaceMetrics: Equatable {
 
   static func focus(
     compactWidth: CGFloat,
-    contentClass: FocusExpandedContentClass
+    contentClass: FocusExpandedContentClass,
+    attached: Bool = false
   ) -> SurfaceMetrics {
     let expandedHeight: CGFloat
     switch contentClass {
@@ -154,7 +156,7 @@ struct SurfaceMetrics: Equatable {
     return SurfaceMetrics(
       compactSize: CGSize(width: compactWidth, height: 44),
       expandedSize: CGSize(
-        width: compactWidth + focusExpandedHorizontalGrowth,
+        width: attached ? compactWidth : compactWidth + focusExpandedHorizontalGrowth,
         height: expandedHeight
       ),
       floatingTopSpacing: 8,
@@ -169,6 +171,10 @@ struct SurfaceLayout: Equatable {
   let panelFrame: CGRect
   let surfaceFrameInPanel: CGRect
   let obstructionSize: CGSize?
+
+  var presentationStyle: TopSurfacePresentationStyle {
+    obstructionSize.map { .notchAttached(notchSize: $0) } ?? .floatingCapsule
+  }
 
   var surfaceFrameInScreen: CGRect {
     surfaceFrameInPanel.offsetBy(
@@ -193,6 +199,18 @@ struct DisplayGeometry: Equatable {
     }
 
     return .notched(obstructionFrame: obstructionFrame)
+  }
+
+  // Match the space actually available to both wings. A shorter preferred
+  // width would only move the slider, not the surface.
+  var focusWidthRange: ClosedRange<CGFloat>? {
+    guard case .notched(let obstruction) = placement else { return nil }
+    let minimum = SurfaceMetrics.standard.notchedCompactSizing.width(
+      obstructionWidth: obstruction.width, preferredWidth: 0,
+      maximumWidth: descriptor.frame.width)
+    let maximum = min(
+      descriptor.frame.width, max(minimum, SurfaceMetrics.focusCompactWidthRange.upperBound))
+    return minimum...maximum
   }
 
   var compactFrame: CGRect {

@@ -64,7 +64,7 @@ final class JSONStateStore: StateStore {
 
   func load() throws -> StateLoadResult {
     guard fileManager.fileExists(atPath: fileURL.path) else {
-      return StateLoadResult(state: Keep3State())
+      return StateLoadResult(state: Keep3State(), isNewDocument: true)
     }
 
     do {

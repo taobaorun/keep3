@@ -1,12 +1,41 @@
 import Combine
 import Foundation
 
+// A draft may contain values that the persisted document must reject.
+struct CardDraft: Equatable {
+  var title: String
+  var details: String
+  var subitems: [String]
+
+  func message(for error: FocusItem.ValidationError) -> String {
+    switch error {
+    case .emptyTitle:
+      return "标题不能为空，尚未保存。"
+    case .titleTooLong:
+      let count = title.trimmingCharacters(in: .whitespacesAndNewlines).count
+      return "标题超出 \(count - FocusItem.maximumTitleLength) 字，尚未保存。"
+    case .detailsTooLong:
+      return "说明超出 \(details.count - FocusItem.maximumDetailsLength) 字，尚未保存。"
+    case .tooManySubitems:
+      return "补充说明最多 \(FocusItem.maximumSubitemCount) 条，尚未保存。"
+    case .subitemTooLong(let index):
+      let excess = subitems[index].count - FocusItem.maximumSubitemLength
+      return "第 \(index + 1) 条补充说明超出 \(excess) 字，尚未保存。"
+    }
+  }
+}
+
+struct CardEdit: Equatable {
+  let draft: CardDraft
+  let message: String?
+}
+
 struct PendingArchiveUndo: Equatable, Sendable {
   let operationID: UUID
   let archiveID: UUID
   let itemTitle: String
   let originalIndex: Int
-  let restoresCurrentFocus: Bool
+  let wasExpanded: Bool
 }
 
 @MainActor
@@ -15,11 +44,41 @@ final class AppModel: ObservableObject {
 
   @Published private(set) var state: Keep3State
   @Published private(set) var selectedItemID: UUID?
-  @Published private(set) var editorMessage: String?
+  @Published private var actionMessage: String?
+  @Published private var edits: [UUID: CardEdit] = [:]
+  @Published var newItemTitle = "" {
+    didSet {
+      // Undoing into the last slot must not hide a new, unsubmitted title.
+      if pendingArchiveUndo != nil, state.items.count == Keep3State.maximumItemCount - 1,
+        !newItemTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      {
+        clearArchiveUndo()
+      }
+    }
+  }
+  @Published private(set) var displayedComponent: SurfaceComponentID = .priorities
   @Published private(set) var persistenceMessage: String?
   @Published private(set) var pendingArchiveUndo: PendingArchiveUndo?
+  private(set) var isNewDocument = false
+  private(set) var scenes = CardScenes()
+  private(set) var hasUnsavedState = false
+
+  var unsavedCards: [UUID: CardEdit] { edits.filter { $0.value.message != nil } }
+
+  var editorMessage: String? {
+    selectedItemID.flatMap { edits[$0]?.message } ?? actionMessage
+  }
+
+  var hasPendingInput: Bool {
+    edits.values.contains { $0.message != nil }
+      || !newItemTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  var canRetrySave: Bool { hasUnsavedState && stateStore != nil }
 
   var onStateChange: ((Keep3State) -> Void)?
+  var onShowPriorities: () -> Void = {}
+
   private let stateStore: (any StateStore)?
   private let now: () -> Date
   private let archiveUndoScheduler: any AppTimerScheduling
@@ -35,6 +94,7 @@ final class AppModel: ObservableObject {
     self.archiveUndoScheduler = archiveUndoScheduler
     selectedItemID = state.currentFocusID
     stateStore = nil
+    scenes.update(state.items.map(\.id))
   }
 
   init(
@@ -42,19 +102,23 @@ final class AppModel: ObservableObject {
     now: @escaping () -> Date = Date.init,
     archiveUndoScheduler: any AppTimerScheduling = TaskAppTimerScheduler()
   ) {
-    self.stateStore = stateStore
     self.now = now
     self.archiveUndoScheduler = archiveUndoScheduler
 
     do {
       let result = try stateStore.load()
+      self.stateStore = stateStore
       state = result.state
+      isNewDocument = result.isNewDocument
       selectedItemID = result.state.currentFocusID
       persistenceMessage = result.message
+      scenes.update(state.items.map(\.id))
     } catch {
+      // A failed recovery leaves the original in place. Never autosave over it.
+      self.stateStore = nil
       state = Keep3State()
       selectedItemID = nil
-      persistenceMessage = "无法打开本地数据；原文件未被修改。"
+      persistenceMessage = "无法打开本地数据，已保留原文件。本次编辑不会保存。"
     }
   }
 
@@ -65,16 +129,13 @@ final class AppModel: ObservableObject {
       )
     } catch {
       let model = AppModel()
-      model.persistenceMessage = "无法访问 Application Support，当前更改不会被保存。"
+      model.persistenceMessage = "无法访问本地数据目录，本次更改不会保存。"
       return model
     }
   }
 
-  var selectedItem: FocusItem? {
-    guard let selectedItemID else {
-      return nil
-    }
-    return state.items.first { $0.id == selectedItemID }
+  func surfaceSelected(_ component: SurfaceComponentID) {
+    if displayedComponent != component { displayedComponent = component }
   }
 
   @discardableResult
@@ -83,112 +144,82 @@ final class AppModel: ObservableObject {
     details: String = "",
     subitems: [String] = []
   ) -> UUID? {
-    do {
-      let item = try FocusItem(
-        title: title,
-        details: details,
-        subitems: subitems
-      )
-      var updatedState = state
-      try updatedState.add(item)
-
+    mutate { next in
+      let item = try FocusItem(title: title, details: details, subitems: subitems)
+      try next.add(item)
       selectedItemID = item.id
-      editorMessage = nil
-      publish(updatedState)
       return item.id
-    } catch {
-      editorMessage = message(for: error)
-      return nil
     }
   }
 
-  func updateItem(
-    id: UUID,
-    title: String,
-    details: String,
-    subitems: [String]
-  ) {
-    do {
-      var updatedState = state
-      try updatedState.updateItem(
-        id: id,
-        title: title,
-        details: details,
-        subitems: subitems
-      )
-
-      editorMessage = nil
-      publish(updatedState)
-    } catch {
-      editorMessage = message(for: error)
-    }
+  func updateItem(id: UUID, title: String, details: String, subitems: [String]) {
+    updateDraft(CardDraft(title: title, details: details, subitems: subitems), for: id)
   }
 
-  func removeItem(id: UUID) {
-    do {
-      var updatedState = state
-      try updatedState.remove(id: id)
+  func draft(for item: FocusItem) -> CardDraft {
+    if let edit = edits[item.id] { return edit.draft }
+    // Keep outgoing views readable throughout their removal transition.
+    let current = state.items.first(where: { $0.id == item.id }) ?? item
+    return CardDraft(title: current.title, details: current.details, subitems: current.subitems)
+  }
 
-      if selectedItemID == id {
-        selectedItemID = updatedState.currentFocusID
+  func updateDraft(_ draft: CardDraft, for id: UUID) {
+    mutate { next in
+      do {
+        try next.updateItem(
+          id: id, title: draft.title, details: draft.details, subitems: draft.subitems)
+        // Preserve a typed space between words while the stored title stays trimmed.
+        if draft.title != draft.title.trimmingCharacters(in: .whitespacesAndNewlines) {
+          edits[id] = CardEdit(draft: draft, message: nil)
+        } else if edits[id] != nil {
+          edits[id] = nil
+        }
+      } catch let error as FocusItem.ValidationError {
+        edits[id] = CardEdit(draft: draft, message: draft.message(for: error))
       }
-      editorMessage = nil
-      publish(updatedState)
-    } catch {
-      editorMessage = message(for: error)
     }
   }
 
   func archiveItem(id: UUID) {
-    do {
-      guard let originalIndex = state.items.firstIndex(where: { $0.id == id })
-      else {
+    guard edits[id]?.message == nil else {
+      selectItem(id: id)
+      return
+    }
+    let undo = mutate(invalidatingArchiveUndo: false) { next in
+      guard let originalIndex = next.items.firstIndex(where: { $0.id == id }) else {
         throw Keep3State.MutationError.itemNotFound
       }
-      let restoresCurrentFocus = state.currentFocusID == id
-      var updatedState = state
-      let archivedItem = try updatedState.archive(id: id, at: now())
-
-      selectedItemID = updatedState.currentFocusID
-      editorMessage = nil
-      publish(updatedState, invalidatingArchiveUndo: false)
-      beginArchiveUndo(
-        PendingArchiveUndo(
-          operationID: UUID(),
-          archiveID: archivedItem.id,
-          itemTitle: archivedItem.item.title,
-          originalIndex: originalIndex,
-          restoresCurrentFocus: restoresCurrentFocus
-        ))
-    } catch {
-      editorMessage = message(for: error)
+      let archived = try next.archive(id: id, at: now())
+      edits[id] = nil
+      let wasExpanded = selectedItemID == id
+      if wasExpanded { selectedItemID = next.currentFocusID }
+      return PendingArchiveUndo(
+        operationID: UUID(),
+        archiveID: archived.id,
+        itemTitle: archived.item.title,
+        originalIndex: originalIndex,
+        wasExpanded: wasExpanded
+      )
     }
+    if let undo { beginArchiveUndo(undo) }
   }
 
   func undoArchive(operationID: UUID) {
     guard let pendingArchiveUndo else {
-      editorMessage = "这次归档已无法撤销。"
+      actionMessage = "这次归档已无法撤销。"
       return
     }
     guard pendingArchiveUndo.operationID == operationID else {
       return
     }
 
-    do {
-      var updatedState = state
-      try updatedState.undoArchive(
+    mutate(invalidatingArchiveUndo: false) { next in
+      defer { clearArchiveUndo() }
+      try next.undoArchive(
         id: pendingArchiveUndo.archiveID,
-        to: pendingArchiveUndo.originalIndex,
-        restoringCurrentFocus: pendingArchiveUndo.restoresCurrentFocus
+        to: pendingArchiveUndo.originalIndex
       )
-
-      selectedItemID = pendingArchiveUndo.archiveID
-      clearArchiveUndo()
-      editorMessage = nil
-      publish(updatedState, invalidatingArchiveUndo: false)
-    } catch {
-      clearArchiveUndo()
-      editorMessage = message(for: error)
+      if pendingArchiveUndo.wasExpanded { selectedItemID = pendingArchiveUndo.archiveID }
     }
   }
 
@@ -200,77 +231,89 @@ final class AppModel: ObservableObject {
   }
 
   func removeArchivedItem(id: UUID) {
-    do {
-      var updatedState = state
-      try updatedState.removeArchived(id: id)
-
-      editorMessage = nil
-      publish(updatedState)
-    } catch {
-      editorMessage = message(for: error)
-    }
+    mutate { try $0.removeArchived(id: id) }
   }
 
-  func setCurrentFocus(id: UUID) {
-    do {
-      var updatedState = state
-      try updatedState.setCurrentFocus(id: id)
-
-      selectedItemID = id
-      editorMessage = nil
-      publish(updatedState)
-    } catch {
-      editorMessage = message(for: error)
-    }
+  // Preview and commit share the same rule: don't expose an invalid draft's
+  // previous title by moving it (or moving its predecessor) into first place.
+  func draftBlockingMove(id: UUID, to index: Int) -> UUID? {
+    guard !edits.isEmpty else { return nil }
+    var preview = state
+    guard (try? preview.moveItem(id: id, to: index)) != nil,
+      let promoted = preview.currentFocusID, promoted != state.currentFocusID,
+      edits[promoted]?.message != nil
+    else { return nil }
+    return promoted
   }
 
   func moveItem(id: UUID, to destinationIndex: Int) {
-    do {
-      var updatedState = state
-      try updatedState.moveItem(id: id, to: destinationIndex)
-
-      editorMessage = nil
-      publish(updatedState)
-    } catch {
-      editorMessage = message(for: error)
+    if let blocked = draftBlockingMove(id: id, to: destinationIndex) {
+      selectItem(id: blocked)
+      return
+    }
+    let previousFocus = state.currentFocusID
+    mutate { next in
+      try next.moveItem(id: id, to: destinationIndex)
+    }
+    if state.currentFocusID != previousFocus, displayedComponent != .priorities {
+      onShowPriorities()
     }
   }
 
   func collapseEditor() {
     selectedItemID = nil
-    editorMessage = nil
+    actionMessage = nil
   }
 
   func selectItem(id: UUID) {
     guard state.items.contains(where: { $0.id == id }) else {
-      editorMessage = "找不到这件事。"
+      actionMessage = "找不到这件事。"
       return
     }
     selectedItemID = id
-    editorMessage = nil
+    actionMessage = nil
   }
 
-  private func publish(
-    _ updatedState: Keep3State,
-    invalidatingArchiveUndo: Bool = true
-  ) {
-    guard updatedState != state else {
-      return
+  @discardableResult
+  private func mutate<Result>(
+    invalidatingArchiveUndo: Bool = true,
+    _ change: (inout Keep3State) throws -> Result
+  ) -> Result? {
+    var next = state
+    let result: Result
+    do {
+      result = try change(&next)
+    } catch {
+      actionMessage = message(for: error)
+      return nil
     }
-    if invalidatingArchiveUndo {
-      clearArchiveUndo()
-    }
-    state = updatedState
-    onStateChange?(updatedState)
 
+    if actionMessage != nil { actionMessage = nil }
+    guard next != state else { return result }
+    if invalidatingArchiveUndo { clearArchiveUndo() }
+    if next.items.map(\.id) != state.items.map(\.id) { scenes.update(next.items.map(\.id)) }
+    state = next
+    onStateChange?(next)
+    save(next)
+    return result
+  }
+
+  func retrySave() {
+    if canRetrySave { save(state) }
+  }
+
+  private func save(_ updatedState: Keep3State) {
     guard let stateStore else {
+      hasUnsavedState = persistenceMessage != nil
       return
     }
     do {
       try stateStore.save(updatedState)
+      hasUnsavedState = false
       persistenceMessage = nil
     } catch {
-      persistenceMessage = "本地保存失败；当前内容仍保留在本次运行中。"
+      hasUnsavedState = true
+      persistenceMessage = "本地保存失败，更改暂时只保留在本次运行中。"
     }
   }
 
@@ -285,6 +328,7 @@ final class AppModel: ObservableObject {
   }
 
   private func clearArchiveUndo() {
+    guard pendingArchiveUndo != nil else { return }
     archiveUndoTimer?.cancel()
     archiveUndoTimer = nil
     pendingArchiveUndo = nil
@@ -295,13 +339,13 @@ final class AppModel: ObservableObject {
     case FocusItem.ValidationError.emptyTitle:
       return "标题不能为空。"
     case FocusItem.ValidationError.titleTooLong:
-      return "标题最多 60 个字符。"
+      return "标题最多 \(FocusItem.maximumTitleLength) 个字符。"
     case FocusItem.ValidationError.detailsTooLong:
-      return "说明最多 500 个字符。"
+      return "说明最多 \(FocusItem.maximumDetailsLength) 个字符。"
     case FocusItem.ValidationError.tooManySubitems:
-      return "每件事最多包含 8 条补充说明。"
+      return "每件事最多包含 \(FocusItem.maximumSubitemCount) 条补充说明。"
     case FocusItem.ValidationError.subitemTooLong:
-      return "每条补充说明最多 120 个字符。"
+      return "每条补充说明最多 \(FocusItem.maximumSubitemLength) 个字符。"
     case Keep3State.MutationError.itemLimitReached:
       return "最多只能保留三件事。"
     case Keep3State.MutationError.invalidDestinationIndex:

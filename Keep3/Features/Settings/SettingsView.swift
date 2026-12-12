@@ -8,23 +8,31 @@ struct SettingsView: View {
   @ObservedObject var launchAtLoginController: LaunchAtLoginController
   @ObservedObject var updateController: SparkleUpdateController
   @State private var selection: SettingsCategory = .general
+  @State private var display = NSScreen.screens.first.map(DisplayDescriptor.init(screen:))
 
   var body: some View {
     HSplitView {
       SettingsSidebarView(selection: $selection)
-        .frame(minWidth: 220, idealWidth: 240, maxWidth: 280)
+        .frame(minWidth: 158, idealWidth: 180, maxWidth: 205)
 
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          Label(selection.title, systemImage: selection.symbol)
-            .font(.largeTitle.weight(.semibold))
+          Text(selection.title)
+            .font(.title.weight(.semibold))
           selectedSettings
         }
-        .padding(28)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(24)
       }
-      .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+      .id(selection)
+      .frame(minWidth: 510, maxWidth: .infinity, maxHeight: .infinity)
     }
     .frame(minWidth: 720, minHeight: 520)
+    .onReceive(
+      NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+    ) { _ in
+      display = NSScreen.screens.first.map(DisplayDescriptor.init(screen:))
+    }
     .accessibilityIdentifier("settings.root")
   }
 
@@ -34,17 +42,17 @@ struct SettingsView: View {
     case .general:
       generalSettings
     case .focusSurface:
-      FocusSurfaceSettingsView(preferences: preferences)
-    case .rotation:
+      FocusSurfaceSettingsView(preferences: preferences, display: display)
       rotationSettings
     case .interaction:
       interactionSettings
     case .media:
-      MediaSettingsView(preferences: mediaPreferences)
+      MediaSettingsView(preferences: mediaPreferences, display: display)
     case .calendar:
       CalendarSettingsView(
         preferences: calendarPreferences,
-        coordinator: calendarCoordinator
+        coordinator: calendarCoordinator,
+        display: display, metrics: preferences.focusMetrics(on: display)
       )
     }
   }
@@ -69,6 +77,7 @@ struct SettingsView: View {
               .accessibilityLabel("登录时启动提示：\(message)")
           }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
 
       UpdateSettingsView(updateController: updateController)
@@ -125,17 +134,19 @@ struct SettingsView: View {
             )
           )
           .accessibilityIdentifier("settings.cardMotion")
-          Text("展开、调整优先级、归档和删除时播放动效。系统开启“减少动态效果”时自动停用。")
+          Text("上下拖动排序，横向抽出归档（⇧⌘A）")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      GroupBox("顶部表面") {
+      GroupBox("屏幕顶部") {
         VStack(alignment: .leading, spacing: 10) {
-          Label("悬停以预览，点击展开当前组件", systemImage: "cursorarrow.motionlines")
-          Label("双指上下滑动切换层级和组件", systemImage: "arrow.up.arrow.down")
-          Label("双指左右滑动切歌", systemImage: "arrow.left.arrow.right")
+          Label("悬停预览，点按展开", systemImage: "cursorarrow.motionlines")
+          Label("双指上下轻扫，展开、收起或切换", systemImage: "arrow.up.arrow.down")
+          Label("双指左右轻扫，浏览重点或切歌", systemImage: "arrow.left.arrow.right")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
   }

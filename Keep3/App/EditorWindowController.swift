@@ -4,13 +4,14 @@ import SwiftUI
 @MainActor
 final class EditorWindowController: NSWindowController {
   private let model: AppModel
+  private let preferences: AppPreferences
   private let settingsView: SettingsView
 
   private(set) lazy var settingsWindow = auxiliaryWindow(
     title: "Keep3 设置", content: settingsView
   )
   private(set) lazy var historyWindow = auxiliaryWindow(
-    title: "Keep3 历史记录", content: HistoryView(model: model)
+    title: "Keep3 历史记录", content: HistoryView(model: model) { [weak self] in self?.showEditor() }
   )
 
   init(
@@ -26,6 +27,7 @@ final class EditorWindowController: NSWindowController {
     updateController: SparkleUpdateController = .inactive()
   ) {
     self.model = model
+    self.preferences = preferences
     settingsView = SettingsView(
       preferences: preferences,
       mediaPreferences: mediaPreferences,
@@ -41,7 +43,7 @@ final class EditorWindowController: NSWindowController {
     editor.titlebarAppearsTransparent = true
     super.init(window: editor)
     shouldCascadeWindows = false
-    editor.contentView = NSHostingView(
+    editor.contentView = CardEditorHost(
       rootView: RootView(
         model: model,
         preferences: preferences,
@@ -78,6 +80,7 @@ final class EditorWindowController: NSWindowController {
 
   func showEditor(activate: Bool = true) {
     guard let window else { return }
+    preferences.markEditorOpened()
     present(window, activate: activate)
   }
 
@@ -110,5 +113,25 @@ final class EditorWindowController: NSWindowController {
         ))
     }
     target.makeKeyAndOrderFront(nil)
+  }
+}
+
+// Keep shortcuts local to the card window. Text selection, Delete and
+// input-method composition continue to go through the native field editor.
+private final class CardEditorHost: NSHostingView<RootView> {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard event.type == .keyDown, window?.isKeyWindow == true, window?.attachedSheet == nil,
+      NSEvent.pressedMouseButtons & 1 == 0,
+      let id = rootView.model.selectedItemID,
+      (window?.firstResponder as? NSTextView)?.hasMarkedText() != true,
+      event.modifierFlags.intersection([.command, .shift, .control, .option]) == [
+        .command, .shift,
+      ],
+      event.charactersIgnoringModifiers?.lowercased() == "a"
+    else {
+      return super.performKeyEquivalent(with: event)
+    }
+    if !event.isARepeat { rootView.model.archiveItem(id: id) }
+    return true
   }
 }
