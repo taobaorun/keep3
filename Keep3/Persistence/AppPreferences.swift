@@ -26,6 +26,8 @@ enum NotchedWidth: String, CaseIterable {
 
 @MainActor
 final class AppPreferences: ObservableObject {
+  @Published var offersGestureTour = false
+  @Published var showsGestureTour = false
   private enum Key {
     static let didOpenEditor = "didOpenEditor"
     static let showsFocusTitle = "showsFocusTitle"
@@ -56,10 +58,12 @@ final class AppPreferences: ObservableObject {
 
   var onChange: (() -> Void)?
 
+  let island: IslandPreferences
   private let defaults: UserDefaults
 
   init(defaults: UserDefaults) {
     self.defaults = defaults
+    island = IslandPreferences(defaults: defaults)
     showsFocusTitle = defaults.object(forKey: Key.showsFocusTitle) as? Bool ?? true
     notchedWidth =
       defaults.string(forKey: Key.notchedWidth)

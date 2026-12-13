@@ -31,9 +31,17 @@ struct SettingsView: View {
     .onReceive(
       NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
     ) { _ in
-      display = NSScreen.screens.first.map(DisplayDescriptor.init(screen:))
+      display = previewDisplay(preferences.island.options)
+    }
+    .onReceive(preferences.island.$options) { options in
+      display = previewDisplay(options)
     }
     .accessibilityIdentifier("settings.root")
+  }
+
+  private func previewDisplay(_ options: IslandOptions) -> DisplayDescriptor? {
+    IslandDisplay.selected(IslandDisplay.current(), options: options).first?.descriptor.adjusted(
+      options)
   }
 
   @ViewBuilder
@@ -44,16 +52,34 @@ struct SettingsView: View {
     case .focusSurface:
       FocusSurfaceSettingsView(preferences: preferences, display: display)
       rotationSettings
+      IslandDisplaySettings(model: preferences.island)
     case .interaction:
       interactionSettings
+      IslandInteractionSettings(model: preferences.island)
     case .media:
       MediaSettingsView(preferences: mediaPreferences, display: display)
+      IslandPlaybackSettings(model: preferences.island, media: mediaPreferences)
     case .calendar:
       CalendarSettingsView(
         preferences: calendarPreferences,
         coordinator: calendarCoordinator,
         display: display, metrics: preferences.focusMetrics(on: display)
       )
+      IslandCalendarSettings(model: preferences.island, coordinator: calendarCoordinator)
+        .disabled(!calendarPreferences.isEnabled)
+    case .systemAlerts:
+      IslandSystemSettings(model: preferences.island)
+    case .devices:
+      IslandDeviceSettings(model: preferences.island)
+    case .sound:
+      IslandSoundSettings(model: preferences.island)
+    case .guide:
+      IslandGuideView(model: preferences.island, navigate: { selection = $0 })
+    case .permissions:
+      IslandPermissionCenter(
+        model: preferences.island, media: mediaPreferences, navigate: { selection = $0 })
+    case .lockScreen:
+      IslandLockSettings(model: preferences.island)
     }
   }
 
@@ -80,6 +106,11 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
       }
 
+      HStack {
+        Button("练习灵动岛手势", systemImage: "hand.tap") { selection = .guide }
+          .accessibilityIdentifier("settings.practice")
+        Button("查看权限", systemImage: "checkmark.shield") { selection = .permissions }
+      }
       UpdateSettingsView(updateController: updateController)
     }
   }
@@ -137,14 +168,6 @@ struct SettingsView: View {
           Text("上下拖动排序，横向抽出归档（⇧⌘A）")
             .font(.caption)
             .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      GroupBox("屏幕顶部") {
-        VStack(alignment: .leading, spacing: 10) {
-          Label("悬停预览，点按展开", systemImage: "cursorarrow.motionlines")
-          Label("双指上下轻扫，展开、收起或切换", systemImage: "arrow.up.arrow.down")
-          Label("双指左右轻扫，浏览重点或切歌", systemImage: "arrow.left.arrow.right")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }

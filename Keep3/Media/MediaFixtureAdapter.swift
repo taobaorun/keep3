@@ -29,11 +29,10 @@ import Foundation
 
     func send(
       _ action: MediaSurfaceAction,
-      to sessionID: String,
-      capabilityRevision: UInt64
+      to target: MediaCommandTarget
     ) async -> MediaCommandDispatchResult {
-      guard isStarted, sessionID == "fixture:netease",
-        capabilityRevision == 1
+      guard isStarted, target.sessionID == "fixture:netease",
+        target.capabilityRevision == 1, target.contentRevision == contentRevision
       else {
         return .rejected
       }

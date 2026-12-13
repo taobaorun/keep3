@@ -4,6 +4,86 @@ import XCTest
 
 @MainActor
 final class MediaSurfaceInteractionModelTests: XCTestCase {
+  func testRepeatedPausedSamplesDoNotDelayIdleReturnOrRemoveResumeControls() {
+    let navigation = SurfaceNavigationCoordinator()
+    navigation.setAvailability(true, for: .priorities)
+    navigation.beginMediaSession("player")
+    let scheduler = ManualMediaInteractionTimerScheduler()
+    let timer = MediaPauseTimer(scheduler: scheduler)
+    var options = IslandOptions()
+    options.restingChoice = .player
+    for revision: UInt64 in [1, 2, 3] {
+      timer.update(
+        payload: .init(
+          sessionID: "player", contentRevision: revision, isExpanded: false,
+          areControlsEnabled: true, playbackState: .paused),
+        timeout: .tenSeconds, navigation: navigation.state, pinned: false
+      ) { session in
+        navigation.retirePausedMedia(session, options: options, calendarActive: false)
+      }
+    }
+    XCTAssertEqual(scheduler.scheduledCount, 1)
+    XCTAssertEqual(scheduler.activeDelays, [10])
+    scheduler.fireNext()
+    XCTAssertEqual(navigation.state.selectedComponent, .priorities)
+    XCTAssertTrue(navigation.isAvailable(.media))
+    navigation.chooseRestingActivity(options: options, playing: false, calendarActive: false)
+    XCTAssertEqual(navigation.state.selectedComponent, .priorities)
+    navigation.beginMediaSession("player")
+    XCTAssertEqual(navigation.state.selectedComponent, .media)
+    navigation.retirePausedMedia("player", options: options, calendarActive: false)
+    navigation.select(.media)
+    XCTAssertEqual(navigation.state.selectionSource, .manual)
+    XCTAssertEqual(navigation.state.selectedComponent, .media)
+  }
+
+  func testPausedCountdownRespectsInteractionPreferencesAndRecovery() {
+    let navigation = SurfaceNavigationCoordinator()
+    navigation.beginMediaSession("player")
+    let scheduler = ManualMediaInteractionTimerScheduler()
+    let timer = MediaPauseTimer(scheduler: scheduler)
+    func update(
+      state: MediaPlaybackState = .paused, timeout: MediaPauseTimeout = .oneMinute,
+      pinned: Bool = false
+    ) {
+      timer.update(
+        payload: .init(
+          sessionID: "player", contentRevision: 1, isExpanded: false,
+          areControlsEnabled: true, playbackState: state),
+        timeout: timeout, navigation: navigation.state, pinned: pinned
+      ) { id in
+        navigation.retirePausedMedia(id, options: .init(), calendarActive: false)
+      }
+    }
+    update(timeout: .never)
+    XCTAssertTrue(scheduler.activeDelays.isEmpty)
+    update()
+    XCTAssertEqual(scheduler.activeDelays, [60])
+    update(state: .playing)
+    XCTAssertTrue(scheduler.activeDelays.isEmpty)
+    update(pinned: true)
+    XCTAssertTrue(scheduler.activeDelays.isEmpty)
+    navigation.setHovering(true)
+    update()
+    XCTAssertTrue(scheduler.activeDelays.isEmpty)
+    navigation.setHovering(false)
+    navigation.setLevel(.expanded)
+    update()
+    XCTAssertTrue(scheduler.activeDelays.isEmpty)
+    navigation.dismissExpansion()
+    update()
+    update(timeout: .fiveMinutes)
+    XCTAssertEqual(scheduler.activeDelays, [300])
+    scheduler.fireNext()
+    XCTAssertEqual(navigation.state.level, .hardware)
+    XCTAssertTrue(navigation.isAvailable(.media))
+    navigation.beginMediaSession("player")
+    XCTAssertEqual(navigation.state.level, .compact)
+    navigation.select(.media)
+    update()
+    XCTAssertTrue(scheduler.activeDelays.isEmpty)
+  }
+
   func testConfirmedTrackChangeShowsMetadataPeekWithoutFullExpansion() {
     let scheduler = ManualMediaInteractionTimerScheduler()
     var peeks: [MediaTrackPeek?] = []
@@ -116,6 +196,7 @@ private final class ManualMediaInteractionTimerScheduler:
   }
 
   private var timers: [Timer] = []
+  var scheduledCount: Int { timers.count }
 
   var activeDelays: [TimeInterval] {
     timers.filter { !$0.isCancelled }.map(\.delay)

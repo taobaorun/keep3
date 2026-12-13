@@ -14,8 +14,7 @@ struct ConfirmedMediaTrackChange: Equatable, Sendable {
 protocol MediaCommandSending: Sendable {
   func send(
     _ action: MediaSurfaceAction,
-    to sessionID: String,
-    capabilityRevision: UInt64
+    to target: MediaCommandTarget
   ) async -> MediaCommandDispatchResult
 }
 
@@ -39,6 +38,7 @@ final class MediaCommandCoordinator {
   }
 
   private let sender: any MediaCommandSending
+  private let requiresClient: Bool
   private let scheduler: any AppTimerScheduling
   private let onPendingActionChange: (MediaSurfaceAction?) -> Void
   private let onConfirmedTrackChange: (ConfirmedMediaTrackChange) -> Void
@@ -50,6 +50,7 @@ final class MediaCommandCoordinator {
 
   init(
     sender: any MediaCommandSending,
+    requiresClient: Bool = false,
     scheduler: any AppTimerScheduling =
       TaskAppTimerScheduler(),
     onPendingActionChange: @escaping (MediaSurfaceAction?) -> Void = {
@@ -60,6 +61,7 @@ final class MediaCommandCoordinator {
     }
   ) {
     self.sender = sender
+    self.requiresClient = requiresClient
     self.scheduler = scheduler
     self.onPendingActionChange = onPendingActionChange
     self.onConfirmedTrackChange = onConfirmedTrackChange
@@ -113,8 +115,9 @@ final class MediaCommandCoordinator {
 
     let result = await sender.send(
       action,
-      to: snapshot.session.sessionID,
-      capabilityRevision: snapshot.capabilityRevision
+      to: MediaCommandTarget(
+        sessionID: command.sessionID, capabilityRevision: command.capabilityRevision,
+        contentRevision: command.contentRevisionBeforeDispatch, requiresClient: requiresClient)
     )
     guard pending?.token == command.token else {
       return lastCompletedToken == command.token
@@ -201,16 +204,28 @@ final class MediaCommandCoordinator {
       requiredCapability = .playPause
     case .next:
       requiredCapability = .next
-    case .seek:
+    case .seek(let time):
+      guard time.isFinite, time >= 0, !session.metadata.isLive,
+        let duration = session.duration, duration > 0, time <= duration
+      else { return false }
       requiredCapability = .seek
+    case .setPlaybackRate(let rate):
+      return session.capabilities.contains(.playbackRate) && session.playbackRates.contains(rate)
+    case .skipForward(let interval):
+      return session.capabilities.contains(.skipForward) && interval == session.skipForwardInterval
+    case .skipBackward(let interval):
+      return session.capabilities.contains(.skipBackward)
+        && interval == session.skipBackwardInterval
     case .favorite:
-      requiredCapability = .favorite
+      return !requiresClient && session.capabilities.contains(.favorite)
+        && session.metadata.isFavorite != nil
     case .shuffle:
       requiredCapability = .shuffle
     case .repeatMode:
       requiredCapability = .repeatMode
     case .repeatOne:
-      requiredCapability = .repeatOne
+      return !requiresClient && session.capabilities.contains(.repeatOne)
+        && session.metadata.repeatMode != nil
     case .hideSource, .copySource:
       return false
     }

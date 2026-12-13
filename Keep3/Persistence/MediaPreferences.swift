@@ -6,6 +6,25 @@ enum AutomationPermissionPosture: String, Equatable, Sendable {
   case denied
 }
 
+enum MediaPauseTimeout: Int, CaseIterable, Sendable {
+  case never = 0
+  case tenSeconds = 10
+  case thirtySeconds = 30
+  case oneMinute = 60
+  case fiveMinutes = 300
+  case fifteenMinutes = 900
+  case oneHour = 3_600
+
+  var label: String {
+    switch self {
+    case .never: "一直显示"
+    case .tenSeconds, .thirtySeconds: "\(rawValue) 秒"
+    case .oneMinute, .fiveMinutes, .fifteenMinutes: "\(rawValue / 60) 分钟"
+    case .oneHour: "1 小时"
+    }
+  }
+}
+
 @MainActor
 final class MediaPreferences: ObservableObject {
   static let quickPeekDurationRange = 1.0...5.0
@@ -13,6 +32,10 @@ final class MediaPreferences: ObservableObject {
   static let backgroundOpacityRange = 0.78...1.0
 
   @Published private(set) var isMediaFirstEnabled: Bool
+  @Published private(set) var playbackSource: MediaPlaybackSource
+  @Published private(set) var pauseTimeout: MediaPauseTimeout
+  @Published private(set) var scrollsLongTitles: Bool
+  @Published private(set) var focusesBrowserPlaybackTab: Bool
   @Published private(set) var isQuickPeekEnabled: Bool
   @Published private(set) var quickPeekDuration: TimeInterval
   @Published private(set) var hidesFrontmostSource: Bool
@@ -32,6 +55,10 @@ final class MediaPreferences: ObservableObject {
 
   private enum Key {
     static let enabled = "mediaFirstEnabled"
+    static let playbackSource = "mediaPlaybackSource"
+    static let pauseTimeout = "mediaPauseTimeout"
+    static let scrollsLongTitles = "mediaScrollsLongTitles"
+    static let focusesBrowserPlaybackTab = "mediaFocusesBrowserPlaybackTab"
     static let quickPeekEnabled = "mediaQuickPeekEnabled"
     static let quickPeekDuration = "mediaQuickPeekDuration"
     static let frontmost = "mediaHideFrontmost"
@@ -49,6 +76,16 @@ final class MediaPreferences: ObservableObject {
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     isMediaFirstEnabled = defaults.object(forKey: Key.enabled) as? Bool ?? true
+    playbackSource =
+      defaults.string(forKey: Key.playbackSource)
+      .flatMap(MediaPlaybackSource.init(rawValue:)) ?? .automatic
+    pauseTimeout = MediaPauseTimeout(rawValue: defaults.integer(forKey: Key.pauseTimeout)) ?? .never
+    scrollsLongTitles = defaults.object(forKey: Key.scrollsLongTitles) as? Bool ?? true
+    let tabOptIn = defaults.object(forKey: Key.focusesBrowserPlaybackTab) as? NSNumber
+    focusesBrowserPlaybackTab =
+      tabOptIn.map {
+        CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue
+      } ?? false
     isQuickPeekEnabled =
       defaults.object(forKey: Key.quickPeekEnabled) as? Bool ?? true
     quickPeekDuration =
@@ -91,6 +128,22 @@ final class MediaPreferences: ObservableObject {
 
   func setMediaFirstEnabled(_ value: Bool) {
     update(\.isMediaFirstEnabled, value: value, key: Key.enabled)
+  }
+
+  func setPlaybackSource(_ value: MediaPlaybackSource) {
+    update(\.playbackSource, value: value, key: Key.playbackSource, storedValue: value.rawValue)
+  }
+
+  func setPauseTimeout(_ value: MediaPauseTimeout) {
+    update(\.pauseTimeout, value: value, key: Key.pauseTimeout, storedValue: value.rawValue)
+  }
+
+  func setScrollsLongTitles(_ value: Bool) {
+    update(\.scrollsLongTitles, value: value, key: Key.scrollsLongTitles)
+  }
+
+  func setFocusesBrowserPlaybackTab(_ value: Bool) {
+    update(\.focusesBrowserPlaybackTab, value: value, key: Key.focusesBrowserPlaybackTab)
   }
 
   func setQuickPeekEnabled(_ value: Bool) {
@@ -206,7 +259,8 @@ final class MediaPreferences: ObservableObject {
     MediaSourcePolicy(
       isMediaFirstEnabled: isMediaFirstEnabled,
       hidesFrontmostSource: hidesFrontmostSource,
-      suppressedBundleIdentifiers: suppressedBundleIdentifiers
+      suppressedBundleIdentifiers: suppressedBundleIdentifiers,
+      source: playbackSource
     )
   }
 
@@ -217,7 +271,9 @@ final class MediaPreferences: ObservableObject {
       showsArtworkFlip: showsArtworkFlip,
       showsMediaTitleExtras: showsMediaTitleExtras,
       secondaryAction: secondaryAction,
-      backgroundOpacity: backgroundOpacity
+      backgroundOpacity: backgroundOpacity,
+      scrollsLongTitles: scrollsLongTitles,
+      focusesBrowserPlaybackTab: focusesBrowserPlaybackTab
     )
   }
 

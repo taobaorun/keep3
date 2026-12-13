@@ -4,6 +4,13 @@ Keep3 is a quiet, native macOS event surface for keeping up to three priorities
 in sight while yielding to active media and an explicitly enabled local
 Calendar view.
 
+Read the [screen controls and permissions guide](docs/keep3-island.md) for
+gesture practice, paired playback and calendar, meeting links, optional lock
+screen controls, original sound cues and device alerts.
+Calendar titles and meeting links stay local. If enabled, route estimates use
+Apple Maps. Weather uses [Open-Meteo](https://open-meteo.com/) with a city or,
+by explicit choice, coordinates rounded to one decimal place.
+
 ## Requirements
 
 - macOS 14 or later

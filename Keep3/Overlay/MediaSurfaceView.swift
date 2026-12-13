@@ -6,6 +6,29 @@ struct MediaArtworkTransitionIdentity: Hashable, Sendable {
   let artworkRevision: UInt64
 }
 
+extension MediaSurfacePayload {
+  /// A click from a retiring SwiftUI view must not apply to the new track.
+  func matchesItemButton(_ action: MediaSurfaceAction, current: MediaSurfacePayload) -> Bool {
+    guard isExpanded, current.isExpanded, areControlsEnabled, current.areControlsEnabled,
+      sessionID == current.sessionID, capabilityRevision == current.capabilityRevision,
+      contentRevision == current.contentRevision, let session, let latest = current.session,
+      session.sourceBundleIdentifier == latest.sourceBundleIdentifier,
+      session.title == latest.title, session.artist == latest.artist, session.album == latest.album,
+      appearance.secondaryAction == current.appearance.secondaryAction
+    else { return false }
+    switch action {
+    case .favorite:
+      return appearance.secondaryAction == .favorite && latest.capabilities.contains(.favorite)
+        && session.metadata.isFavorite == latest.metadata.isFavorite
+    case .repeatOne:
+      return appearance.secondaryAction == .repeatOne && latest.capabilities.contains(.repeatOne)
+        && session.metadata.repeatMode == latest.metadata.repeatMode
+    default:
+      return false
+    }
+  }
+}
+
 struct MediaSurfacePresentation: Equatable, Sendable {
   let sessionID: String
   let sourceBundleIdentifier: String?
@@ -18,6 +41,12 @@ struct MediaSurfacePresentation: Equatable, Sendable {
   let artworkTransitionIdentity: MediaArtworkTransitionIdentity
   let level: SurfaceLevel
   let isPlaying: Bool
+  let playbackRate: Double
+  let reportedPlaybackRate: Double?
+  let playbackRates: [Double]
+  let metadata: MediaPlaybackMetadata
+  let nativeBackwardInterval: TimeInterval?
+  let nativeForwardInterval: TimeInterval?
   let isExpanded: Bool
   let isTemporaryExpansion: Bool
   let areControlsEnabled: Bool
@@ -56,6 +85,12 @@ struct MediaSurfacePresentation: Equatable, Sendable {
     )
     level = payload.level
     isPlaying = payload.playbackState == .playing
+    playbackRate = session?.playbackRate ?? 1
+    reportedPlaybackRate = session?.reportedPlaybackRate
+    playbackRates = session?.playbackRates ?? []
+    metadata = session?.metadata ?? .init()
+    nativeBackwardInterval = session?.skipBackwardInterval
+    nativeForwardInterval = session?.skipForwardInterval
     isExpanded = payload.isExpanded
     isTemporaryExpansion = payload.isTemporaryExpansion
     areControlsEnabled = payload.areControlsEnabled
@@ -117,6 +152,83 @@ struct MediaSurfacePresentation: Equatable, Sendable {
     }
   }
 
+  /// A video player without a timeline or track controls fits one line of controls.
+  var usesInlineTransport: Bool {
+    progressFraction == nil && !primaryActions.contains(.previous)
+      && !primaryActions.contains(.next) && !hasTimeJumps && playbackRates.isEmpty
+  }
+
+  func isActive(_ action: MediaSurfaceAction) -> Bool {
+    switch action {
+    case .favorite: metadata.isFavorite == true
+    case .repeatOne: metadata.repeatMode == .one
+    default: false
+    }
+  }
+
+  var favoriteLabel: String { metadata.isFavorite == true ? "取消喜欢" : "喜欢" }
+  var repeatOneLabel: String { metadata.repeatMode == .one ? "关闭单曲循环" : "开启单曲循环" }
+
+  var openPlayerLabel: String {
+    if appearance.focusesBrowserPlaybackTab, let sourceBundleIdentifier,
+      let browser = BrowserPlaybackTarget(rawValue: sourceBundleIdentifier)
+    {
+      return "在\(browser.name)中定位播放标签页"
+    }
+    return "打开" + (playerApplicationName ?? "播放器")
+  }
+
+  var contentLabel: String? {
+    if metadata.isLive { return "直播" }
+    switch metadata.kind {
+    case .unknown, .music: return nil
+    case .podcast: return "播客"
+    case .video: return "视频"
+    case .audiobook: return "有声书"
+    }
+  }
+
+  var badgeLabels: [String] {
+    var labels = [contentLabel].compactMap { $0 }
+    if metadata.badges.contains(.lossless) { labels.append("Lossless") }
+    if metadata.badges.contains(.dolbyAtmos) { labels.append("Dolby Atmos") }
+    return labels
+  }
+
+  var hasTimeJumps: Bool { interval(forward: false) != nil || interval(forward: true) != nil }
+
+  func interval(forward: Bool) -> TimeInterval? {
+    guard !metadata.isLive else { return nil }
+    if let native = forward ? nativeForwardInterval : nativeBackwardInterval { return native }
+    guard metadata.kind.usesTimeJumps, canSeek, progressFraction != nil else { return nil }
+    return 15
+  }
+
+  func jump(forward: Bool, at date: Date) -> MediaSurfaceAction? {
+    guard areControlsEnabled, let seconds = interval(forward: forward) else { return nil }
+    if forward && nativeForwardInterval != nil { return .skipForward(by: seconds) }
+    if !forward && nativeBackwardInterval != nil { return .skipBackward(by: seconds) }
+    guard let progress = resolvedProgress(at: date), let duration else { return nil }
+    return .seek(to: min(duration, max(0, progress + (forward ? seconds : -seconds))))
+  }
+
+  var subtitle: String {
+    if let artist, !artist.isEmpty { return artist }
+    if let applicationName, !applicationName.isEmpty, applicationName != title {
+      return applicationName
+    }
+    return isPlaying ? "正在播放" : "已暂停"
+  }
+
+  var detailedSubtitle: String {
+    var parts = [subtitle]
+    if let album, album != title, !parts.contains(album) { parts.append(album) }
+    if let applicationName, applicationName != title, !parts.contains(applicationName) {
+      parts.append(applicationName)
+    }
+    return parts.joined(separator: " · ")
+  }
+
   func resolvedProgress(at date: Date) -> TimeInterval? {
     guard let progress, let duration else {
       return nil
@@ -128,7 +240,7 @@ struct MediaSurfacePresentation: Equatable, Sendable {
       0,
       date.timeIntervalSince(progressSampleDate)
     )
-    return min(progress + elapsedSinceSample, duration)
+    return min(progress + elapsedSinceSample * playbackRate, duration)
   }
 
   var shouldShowNotchedArtworkOverlay: Bool {
@@ -157,7 +269,13 @@ struct MediaSurfacePresentation: Equatable, Sendable {
   }
 
   static func timeLabel(_ interval: TimeInterval) -> String {
-    let seconds = max(0, Int(interval.rounded(.down)))
+    guard interval.isFinite, interval >= 0, interval <= MediaSession.maximumDuration else {
+      return "0:00"
+    }
+    let seconds = Int(interval.rounded(.down))
+    if seconds >= 3_600 {
+      return String(format: "%d:%02d:%02d", seconds / 3_600, (seconds / 60) % 60, seconds % 60)
+    }
     return String(format: "%d:%02d", seconds / 60, seconds % 60)
   }
 }
@@ -171,22 +289,46 @@ struct MediaExpandedLayoutMetrics: Equatable {
   let remainingLabelWidth: CGFloat = 32
   let progressTrackHeight: CGFloat = 4
   let progressHitTargetHeight: CGFloat = 14
-  let controlsHorizontalInset: CGFloat = 8
+  let controlsHorizontalInset: CGFloat = 18
   let bottomInset: CGFloat = 22
+
+  func topInset(camera: CGFloat?) -> CGFloat { camera.map { $0 + 3 } ?? 13 }
+
+  func expandedHeight(player: MediaSurfacePresentation, camera: CGFloat?) -> CGFloat {
+    let controls: CGFloat = player.usesInlineTransport ? 0 : 44
+    let scrubber: CGFloat = player.progressFraction == nil ? 0 : 24
+    return topInset(camera: camera) + 50 + controls + scrubber + bottomInset
+  }
 
   var progressTrackLeadingEdge: CGFloat {
     horizontalInset + elapsedLabelWidth + progressSpacing
   }
 
-  var controlCenters: [CGFloat] {
-    let availableWidth = max(
-      0,
-      surfaceWidth - (2 * controlsHorizontalInset)
-    )
-    let slotWidth = availableWidth / 5
-    return (0..<5).map {
-      controlsHorizontalInset + ((CGFloat($0) + 0.5) * slotWidth)
+  // One optional accessory at the leading edge, with transport centered
+  // independently of the accessory and any available priority cards.
+  var transportSpacing: CGFloat {
+    max(0, surfaceWidth - 2 * controlsHorizontalInset) / 5
+  }
+}
+
+/// Only use an icon the system already associates with this source. Resolving
+/// an app URL for every audio-meter tick would block the main thread.
+@MainActor
+enum MediaSourceIcon {
+  private static let icons: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
+    cache.countLimit = 16
+    return cache
+  }()
+
+  static func image(for id: String) -> NSImage? {
+    if let icon = icons.object(forKey: id as NSString) { return icon }
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
+      return nil
     }
+    let image = NSWorkspace.shared.icon(forFile: url.path)
+    icons.setObject(image, forKey: id as NSString)
+    return image
   }
 }
 
@@ -195,14 +337,18 @@ struct MediaSurfaceView: View {
   let presentationStyle: TopSurfacePresentationStyle
   let surfaceSize: CGSize
   let onAction: (MediaSurfaceAction) -> Void
-  var onShowPriorities: () -> Void = {}
   let onActivateSurface: () -> Void
   let onRequestKeyboardNavigation: () -> Void
   let onSurfaceNavigation: (SurfaceGestureIntent) -> Void
 
+  var onLeftHover: (Bool) -> Void = { _ in }
+  var onSelectExpanded: (ExpandedSurfaceChoice) -> Void = { _ in }
+  var onChangeVolume: (Double) -> Void = { _ in }
+  @Environment(\.islandOptions) private var render
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @AccessibilityFocusState private var isCompactMediaAccessibilityFocused: Bool
+  @Environment(\.isTopSurfaceKeyboardNavigationActive) private var keyboardNavigation
   @State private var isCompactPlaybackHovered = false
 
   private var presentation: MediaSurfacePresentation {
@@ -237,26 +383,34 @@ struct MediaSurfaceView: View {
     .frame(width: surfaceSize.width, height: surfaceSize.height)
     .overlay(alignment: .topLeading) {
       notchedArtworkOverlay(artwork: artwork.image)
+      if !payload.isExpanded, payload.level != .hardware {
+        compactArtworkTarget
+        if presentation.trackPeek != nil || presentationStyle.isAttached {
+          let notch = presentationStyle.isAttached
+          let slot = compactWing
+          compactPlaybackControl(
+            accent: artwork.accent, style: notch ? .notchedCompact : .regular,
+            hitSize: CGSize(width: slot.width, height: slot.height)
+          )
+          .position(x: surfaceSize.width - slot.midX, y: slot.midY)
+        }
+      }
     }
+    // Exchange the controls inside the view that owns VoiceOver focus, so
+    // returning to compact mode can focus its newly mounted play surface.
+    .id(presentation.isExpanded)
+    .transition(reduceMotion || keyboardNavigation ? .identity : .islandSwap)
     .animation(
       artworkAnimation,
       value: presentation.artworkTransitionIdentity
     )
     .foregroundStyle(.white)
     .background { mediaBackground(artwork: artwork.image) }
-    .clipShape(surfaceShape)
-    .animation(
-      reduceMotion ? nil : .easeInOut(duration: 0.22),
-      value: payload.isExpanded
-    )
-    .animation(
-      reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82),
-      value: payload.trackChangeDirection
-    )
-    .animation(
-      reduceMotion
-        ? nil : .spring(response: 0.4, dampingFraction: 0.68),
-      value: payload.trackPeek
+    .standaloneIsland(
+      surfaceShape,
+      opacity:
+        presentationStyle.isAttached || reduceTransparency
+        ? 1 : payload.appearance.backgroundOpacity
     )
     .opacity(payload.areControlsEnabled ? 1 : 0.72)
     .accessibilityElement(children: .contain)
@@ -273,6 +427,41 @@ struct MediaSurfaceView: View {
       if isExpanded {
         isCompactMediaAccessibilityFocused = false
       }
+    }
+  }
+
+  private var compactWing: CGRect {
+    if case .notchAttached(let camera) = presentationStyle {
+      return DirectionalMediaNotchLayout(
+        surfaceSize: surfaceSize,
+        obstructionSize: camera, baseWingWidth: SurfaceMetrics.mediaNotchedWingWidth,
+        extensionDirection: presentation.trackChangeDirection
+      ).leftWingFrame
+    }
+    let height = presentation.trackPeek == nil ? 28.0 : 34.0
+    return CGRect(
+      x: presentation.trackPeek == nil ? 10 : 14,
+      y: (surfaceSize.height - height) / 2, width: height, height: height)
+  }
+
+  @ViewBuilder
+  private var compactArtworkTarget: some View {
+    if let source = presentation.sourceBundleIdentifier {
+      let area = compactWing
+      Button {
+        onAction(.openPlayer(bundleIdentifier: source))
+      } label: {
+        Color.clear.frame(width: area.width, height: area.height).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .disabled(!presentation.areControlsEnabled)
+      .help(presentation.openPlayerLabel)
+      .accessibilityLabel(presentation.openPlayerLabel)
+      .accessibilityIdentifier("media.compact.openPlayer")
+      .onHover { inside in
+        if !render.preferences.expandOnHover { onLeftHover(inside) }
+      }
+      .position(x: area.midX, y: area.midY)
     }
   }
 
@@ -369,15 +558,6 @@ struct MediaSurfaceView: View {
       .buttonStyle(SurfacePressButtonStyle())
       .accessibilityIdentifier("media.compact")
 
-      compactPlaybackControl(
-        accent: waveformAccent,
-        style: .notchedCompact,
-        hitSize: layout.rightWingFrame.size
-      )
-      .position(
-        x: layout.rightWingFrame.midX,
-        y: layout.rightWingFrame.midY
-      )
     }
   }
 
@@ -415,7 +595,7 @@ struct MediaSurfaceView: View {
         }
         trackPeekMetadata(peek)
         Spacer(minLength: 4)
-        compactPlaybackIndicator(accent: waveformAccent)
+        Color.clear.frame(width: 34)
       }
       .padding(.horizontal, 14)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -448,19 +628,9 @@ struct MediaSurfaceView: View {
             x: layout.leftWingFrame.midX,
             y: layout.leftWingFrame.midY
           )
-        notchedCompactPlaybackIndicator(accent: waveformAccent)
-          .frame(
-            width: layout.rightWingFrame.width,
-            height: layout.rightWingFrame.height
-          )
-          .clipped()
-          .position(
-            x: layout.rightWingFrame.midX,
-            y: layout.rightWingFrame.midY
-          )
         notchedTrackPeekMetadata(peek)
           .frame(
-            width: layout.metadataFrame.width,
+            width: max(layout.metadataFrame.width, surfaceSize.width - 56),
             height: layout.metadataFrame.height,
             alignment: .center
           )
@@ -500,13 +670,13 @@ struct MediaSurfaceView: View {
     _ peek: MediaTrackPeek
   ) -> some View {
     VStack(alignment: .leading, spacing: 1) {
-      Text(peek.title)
+      MediaScrollingLabel(text: peek.title, enabled: presentation.appearance.scrollsLongTitles)
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(.white.opacity(0.92))
         .lineLimit(1)
         .truncationMode(.tail)
       if let artist = peek.artist {
-        Text(artist)
+        MediaScrollingLabel(text: artist, enabled: presentation.appearance.scrollsLongTitles)
           .font(.system(size: 10.5))
           .foregroundStyle(.white.opacity(0.58))
           .lineLimit(1)
@@ -524,11 +694,22 @@ struct MediaSurfaceView: View {
       Image(systemName: "music.note")
         .font(.system(size: 9, weight: .semibold))
         .foregroundStyle(.white.opacity(0.38))
-      notchedTrackPeekLabel(peek)
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(.white.opacity(0.82))
-        .lineLimit(1)
-        .truncationMode(.tail)
+      Group {
+        if presentation.appearance.scrollsLongTitles && !reduceMotion {
+          ViewThatFits(in: .horizontal) {
+            notchedTrackPeekLabel(peek).fixedSize()
+            MediaScrollingLabel(
+              text: [peek.title, peek.artist].compactMap { $0 }.joined(separator: " · "),
+              enabled: true)
+          }
+        } else {
+          notchedTrackPeekLabel(peek)
+        }
+      }
+      .font(.system(size: 11, weight: .semibold))
+      .foregroundStyle(.white.opacity(0.82))
+      .lineLimit(1)
+      .truncationMode(.tail)
     }
     .id(peek)
     .transition(trackPeekTextTransition)
@@ -562,6 +743,12 @@ struct MediaSurfaceView: View {
           .grayscale(
             presentation.appearance.artworkTreatment == .monochrome ? 1 : 0
           )
+      } else if artwork == nil, presentation.appearance.artworkTreatment != .gradient,
+        let id = presentation.sourceBundleIdentifier,
+        let icon = MediaSourceIcon.image(for: id)
+      {
+        Image(nsImage: icon).resizable().scaledToFit()
+          .grayscale(presentation.appearance.artworkTreatment == .monochrome ? 1 : 0)
       } else {
         Image(systemName: "music.note")
           .font(.system(size: max(8, size * 0.42), weight: .semibold))
@@ -579,59 +766,22 @@ struct MediaSurfaceView: View {
 
   private var compactMetadata: some View {
     VStack(alignment: .leading, spacing: 1) {
-      Text(presentation.title)
-        .font(.caption.weight(.semibold))
-        .lineLimit(1)
+      MediaScrollingLabel(
+        text: presentation.title, enabled: presentation.appearance.scrollsLongTitles
+      )
+      .font(.caption.weight(.semibold))
+      .lineLimit(1)
       if let artist = presentation.artist {
-        Text(
-          [artist, presentation.album]
+        MediaScrollingLabel(
+          text: [artist, presentation.album]
             .compactMap { $0 }
-            .joined(separator: " · ")
+            .joined(separator: " · "),
+          enabled: presentation.appearance.scrollsLongTitles
         )
         .font(.caption2)
         .foregroundStyle(.white.opacity(0.58))
         .lineLimit(1)
       }
-    }
-  }
-
-  @ViewBuilder
-  private func compactPlaybackIndicator(
-    accent: MediaArtworkAccent
-  ) -> some View {
-    if presentation.appearance.showsWaveform {
-      MediaWaveformView(
-        seed: presentation.sessionID,
-        isPlaying: presentation.isPlaying,
-        accent: accent
-      )
-      .frame(width: 34, height: 22)
-    } else {
-      Image(systemName: presentation.isPlaying ? "pause.fill" : "play.fill")
-        .font(.system(size: 10, weight: .bold))
-        .frame(width: 28, height: 28)
-    }
-  }
-
-  @ViewBuilder
-  private func notchedCompactPlaybackIndicator(
-    accent: MediaArtworkAccent
-  ) -> some View {
-    if presentation.appearance.showsWaveform {
-      MediaWaveformView(
-        seed: presentation.sessionID,
-        isPlaying: presentation.isPlaying,
-        style: .notchedCompact,
-        accent: accent
-      )
-      .frame(
-        width: MediaWaveformStyle.notchedCompact.intrinsicWidth,
-        height: MediaWaveformStyle.notchedCompact.maximumHeight
-      )
-    } else {
-      Image(systemName: presentation.isPlaying ? "pause.fill" : "play.fill")
-        .font(.system(size: 9, weight: .bold))
-        .frame(width: 18, height: 18)
     }
   }
 
@@ -649,7 +799,11 @@ struct MediaSurfaceView: View {
       onAction(.togglePlayPause)
     } label: {
       ZStack {
-        if presentation.appearance.showsWaveform {
+        if render.focused && render.preferences.focusInsteadOfWaveform && !isCompactPlaybackHovered
+        {
+          Image(systemName: render.focusProfile.symbol).font(.system(size: 13)).foregroundStyle(
+            render.focusProfile.color)
+        } else if presentation.appearance.showsWaveform {
           MediaWaveformView(
             seed: presentation.sessionID,
             isPlaying: presentation.isPlaying,
@@ -673,7 +827,8 @@ struct MediaSurfaceView: View {
           )
         )
         .opacity(
-          presentation.appearance.showsWaveform
+          (presentation.appearance.showsWaveform
+            || (render.focused && render.preferences.focusInsteadOfWaveform))
             && !isCompactPlaybackHovered
             ? 0 : 1
         )
@@ -685,7 +840,7 @@ struct MediaSurfaceView: View {
     .disabled(!isEnabled)
     .opacity(isEnabled ? 1 : 0.55)
     .onHover { isHovered in
-      isCompactPlaybackHovered = isHovered && isEnabled
+      isCompactPlaybackHovered = isHovered && isEnabled && !render.preferences.expandOnHover
     }
     .animation(
       reduceMotion ? nil : .easeOut(duration: 0.12),
@@ -704,24 +859,47 @@ struct MediaSurfaceView: View {
     let metrics = MediaExpandedLayoutMetrics(
       surfaceWidth: surfaceSize.width
     )
+    let contentInset = metrics.horizontalInset + (presentationStyle.isAttached ? 8 : 0)
 
     return VStack(spacing: 0) {
-      HStack(alignment: .bottom, spacing: 16) {
+      HStack(alignment: .center, spacing: presentation.usesInlineTransport ? 9 : 12) {
         expandedArtwork(artwork: artwork)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(presentation.title)
-            .font(.system(size: 15, weight: .semibold))
-            .lineLimit(1)
-          if let artist = presentation.artist {
-            Text(artist)
-              .font(.system(size: 13))
-              .foregroundStyle(.white.opacity(0.58))
-              .lineLimit(1)
+        VStack(alignment: .leading, spacing: 1) {
+          HStack(spacing: 5) {
+            MediaScrollingLabel(
+              text: presentation.title, enabled: presentation.appearance.scrollsLongTitles
+            )
+            .font(.system(size: presentation.usesInlineTransport ? 14 : 15, weight: .semibold))
+            if presentation.metadata.badges.contains(.explicit) {
+              Text("E").font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.black).frame(width: 12, height: 12)
+                .background(.white.opacity(0.78), in: RoundedRectangle(cornerRadius: 3))
+                .accessibilityLabel("Explicit，含成人内容").help("Explicit · 含成人内容")
+            }
+            if presentation.appearance.showsMediaTitleExtras && presentation.playbackRate != 1
+              && presentation.playbackRates.isEmpty
+            {
+              Text(
+                presentation.playbackRate.formatted(.number.precision(.fractionLength(0...2))) + "×"
+              )
+              .font(.system(size: 9, weight: .semibold)).monospacedDigit()
+              .padding(.horizontal, 4).padding(.vertical, 2)
+              .background(.white.opacity(0.15), in: Capsule())
+            }
+          }
+          MediaScrollingLabel(
+            text: presentation.detailedSubtitle, enabled: presentation.appearance.scrollsLongTitles
+          )
+          .font(.system(size: 12))
+          .foregroundStyle(.white.opacity(0.62))
+          if !presentation.badgeLabels.isEmpty {
+            MediaBadges(player: presentation)
           }
         }
-        .padding(.bottom, 4)
-        Spacer(minLength: 0)
-        if presentation.appearance.showsWaveform {
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if presentation.usesInlineTransport {
+          inlineTransport
+        } else if presentation.appearance.showsWaveform {
           MediaWaveformView(
             seed: presentation.sessionID,
             isPlaying: presentation.isPlaying,
@@ -732,11 +910,10 @@ struct MediaSurfaceView: View {
             width: MediaWaveformStyle.expanded.intrinsicWidth,
             height: MediaWaveformStyle.expanded.maximumHeight
           )
-          .padding(.bottom, 22)
         }
       }
-      .frame(height: 56)
-      .padding(.horizontal, metrics.horizontalInset)
+      .frame(height: 50)
+      .padding(.horizontal, contentInset)
 
       if presentation.progressFraction != nil {
         TimelineView(
@@ -760,17 +937,41 @@ struct MediaSurfaceView: View {
             )
           }
         }
-        .padding(.top, 13)
-        .padding(.horizontal, metrics.horizontalInset)
+        .padding(.top, 10)
+        .padding(.horizontal, contentInset)
       }
 
-      Spacer(minLength: 10)
-
-      expandedControls
-        .padding(.horizontal, metrics.controlsHorizontalInset)
+      if !presentation.usesInlineTransport {
+        expandedControls(spacing: metrics.transportSpacing)
+          .padding(.horizontal, metrics.controlsHorizontalInset)
+          .freezeOnIslandTransition(
+            .controls, size: CGSize(width: surfaceSize.width, height: 32),
+            revision: payload.contentRevision, signature: controlsSignature
+          )
+          .padding(.top, 12)
+      }
+      if render.preferences.showOutputSlider, let output = render.outputLevel {
+        HStack(spacing: 8) {
+          Image(systemName: "speaker.fill")
+          Slider(
+            value: Binding(get: { output }, set: { value in onChangeVolume(value) }), in: 0...1
+          )
+          .controlSize(.small).tint(.white).accessibilityLabel("输出音量")
+          Image(systemName: "speaker.wave.3.fill")
+        }
+        .font(.caption2).foregroundStyle(.white.opacity(0.8))
+        .padding(.horizontal, 24).frame(height: 32)
+        .help(render.outputName ?? "系统音量")
+      }
     }
-    .padding(.top, 14)
+    .padding(.top, metrics.topInset(camera: cameraHeight))
     .padding(.bottom, metrics.bottomInset)
+    .frame(maxHeight: .infinity, alignment: .top)
+  }
+
+  private var cameraHeight: CGFloat? {
+    if case .notchAttached(let size) = presentationStyle { return size.height }
+    return nil
   }
 
   private func expandedArtwork(artwork: CGImage?) -> some View {
@@ -781,22 +982,19 @@ struct MediaSurfaceView: View {
             .openPlayer(bundleIdentifier: sourceBundleIdentifier)
           )
         } label: {
-          artworkView(artwork: artwork, size: 56, cornerRadius: 14)
+          artworkView(artwork: artwork, size: 50, cornerRadius: 12)
         }
         .buttonStyle(SurfacePressButtonStyle())
+        .disabled(!presentation.areControlsEnabled)
         .contentShape(
           RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .help(
-          "打开\(presentation.playerApplicationName ?? "播放器")"
-        )
+        .help(presentation.openPlayerLabel)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-          "打开\(presentation.playerApplicationName ?? "播放器")"
-        )
+        .accessibilityLabel(presentation.openPlayerLabel)
         .accessibilityIdentifier("media.expanded.openPlayer")
       } else {
-        artworkView(artwork: artwork, size: 56, cornerRadius: 14)
+        artworkView(artwork: artwork, size: 50, cornerRadius: 12)
       }
     }
   }
@@ -809,8 +1007,9 @@ struct MediaSurfaceView: View {
   ) -> some View {
     HStack(spacing: metrics.progressSpacing) {
       Text(elapsedLabel)
+        .fixedSize()
         .frame(
-          width: metrics.elapsedLabelWidth,
+          minWidth: metrics.elapsedLabelWidth,
           alignment: .trailing
         )
       GeometryReader { proxy in
@@ -832,10 +1031,12 @@ struct MediaSurfaceView: View {
             }
         )
       }
+      .id(presentation.artworkTransitionIdentity.contentRevision)
       .frame(height: metrics.progressHitTargetHeight)
       Text(remainingLabel)
+        .fixedSize()
         .frame(
-          width: metrics.remainingLabelWidth,
+          minWidth: metrics.remainingLabelWidth,
           alignment: .leading
         )
     }
@@ -871,39 +1072,104 @@ struct MediaSurfaceView: View {
     onAction(.seek(to: duration * fraction))
   }
 
-  private var expandedControls: some View {
-    HStack(spacing: 0) {
-      actionSlot(presentation.secondaryAction)
+  private var controlsSignature: Int {
+    var hash = Hasher()
+    hash.combine(payload.sessionID)
+    hash.combine(payload.capabilityRevision)
+    hash.combine(presentation.isPlaying)
+    hash.combine(presentation.reportedPlaybackRate)
+    hash.combine(presentation.playbackRates)
+    hash.combine(presentation.interval(forward: true))
+    hash.combine(presentation.interval(forward: false))
+    hash.combine(presentation.areControlsEnabled)
+    hash.combine(presentation.appearance.secondaryAction.rawValue)
+    hash.combine(presentation.metadata.isFavorite)
+    hash.combine(presentation.metadata.repeatMode)
+    hash.combine(render.canPair)
+    return hash.finalize()
+  }
+
+  @ViewBuilder
+  private var leadingControl: some View {
+    if render.canPair && presentation.secondaryAction == nil {
+      Button {
+        onSelectExpanded(.pair)
+      } label: {
+        Image(systemName: "rectangle.split.2x1").frame(width: 32, height: 30)
+      }
+      .buttonStyle(SurfacePressButtonStyle())
+      .help("同时查看播放与日历")
+      .accessibilityLabel("显示双栏")
+      .accessibilityIdentifier("media.pair")
+    } else if let action = presentation.secondaryAction {
+      controlButton(for: action)
+    } else {
+      EmptyView()
+    }
+  }
+
+  private var inlineTransport: some View {
+    HStack(spacing: 9) {
+      leadingControl
+      if presentation.primaryActions.contains(.togglePlayPause) {
+        Button {
+          onAction(.togglePlayPause)
+        } label: {
+          Image(systemName: symbol(for: .togglePlayPause))
+            .font(.system(size: 15, weight: .bold))
+            .offset(x: presentation.isPlaying ? 0 : 1)
+            .frame(width: 36, height: 36)
+            .foregroundStyle(.black)
+            .background(.white, in: Circle())
+        }
+        .buttonStyle(SurfacePressButtonStyle())
+        .disabled(!presentation.areControlsEnabled)
+        .accessibilityLabel(label(for: .togglePlayPause))
+        .accessibilityIdentifier("media.action." + identifier(for: .togglePlayPause))
+      }
+    }
+    .fixedSize()
+  }
+
+  private func expandedControls(spacing: CGFloat) -> some View {
+    let player = presentation
+    let fullRow =
+      player.hasTimeJumps
+      && (player.primaryActions.contains(.previous) || player.primaryActions.contains(.next))
+    let menuInset: CGFloat = presentationStyle.isAttached && !player.playbackRates.isEmpty ? 10 : 0
+    let slot = (spacing * 5 - menuInset * 2) / (fullRow ? 7 : 5)
+    return HStack(spacing: 0) {
+      if fullRow || !player.hasTimeJumps {
+        actionSlot(player.primaryActions.contains(.previous) ? .previous : nil)
+      }
+      if player.hasTimeJumps {
+        MediaJumpControl(player: player, forward: false, onAction: onAction)
+          .frame(maxWidth: .infinity)
+      }
       actionSlot(
-        presentation.primaryActions.contains(.previous) ? .previous : nil
-      )
-      actionSlot(
-        presentation.primaryActions.contains(.togglePlayPause)
+        player.primaryActions.contains(.togglePlayPause)
           ? .togglePlayPause : nil
       )
-      actionSlot(
-        presentation.primaryActions.contains(.next) ? .next : nil
-      )
-      Group {
-        if payload.navigationContext.availableComponents.contains(.priorities) {
-          Button(action: onShowPriorities) {
-            Text("回到重点")
-              .font(.caption.weight(.medium))
-              .lineLimit(1)
-              .padding(.horizontal, 7)
-              .frame(height: 28)
-              .background(.white.opacity(0.12), in: Capsule())
-          }
-          .buttonStyle(SurfacePressButtonStyle())
-          .help("回到当前重点，继续保留播放器")
-          .accessibilityIdentifier("media.returnToFocus")
-        } else {
-          Color.clear.accessibilityHidden(true)
-        }
+      if player.hasTimeJumps {
+        MediaJumpControl(player: player, forward: true, onAction: onAction)
+          .frame(maxWidth: .infinity)
       }
-      .frame(maxWidth: .infinity)
+      if fullRow || !player.hasTimeJumps {
+        actionSlot(player.primaryActions.contains(.next) ? .next : nil)
+      }
     }
-    .frame(height: 32)
+    .frame(width: slot * (fullRow ? 5 : 3), height: 32)
+    .frame(maxWidth: .infinity)
+    .overlay(alignment: .leading) {
+      leadingControl.frame(width: slot, height: 32)
+    }
+    .overlay(alignment: .trailing) {
+      if !player.playbackRates.isEmpty {
+        MediaPlaybackRateMenu(player: player, onAction: onAction)
+          .frame(width: slot, height: 32)
+      }
+    }
+    .padding(.horizontal, menuInset)
   }
 
   @ViewBuilder
@@ -919,7 +1185,8 @@ struct MediaSurfaceView: View {
   }
 
   private func controlButton(for action: MediaSurfaceAction) -> some View {
-    Button {
+    let active = presentation.isActive(action)
+    return Button {
       onAction(action)
     } label: {
       Image(systemName: symbol(for: action))
@@ -930,12 +1197,15 @@ struct MediaSurfaceView: View {
           )
         )
         .frame(width: 32, height: 32)
-        .foregroundStyle(.white)
+        .foregroundStyle(active && action == .favorite ? Color.pink : .white)
+        .background(.white.opacity(active ? 0.16 : 0), in: Circle())
     }
     .buttonStyle(SurfacePressButtonStyle())
     .disabled(!presentation.areControlsEnabled)
+    .help(label(for: action))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(label(for: action))
+    .accessibilityAddTraits(active ? .isSelected : [])
     .accessibilityIdentifier("media.action.\(identifier(for: action))")
   }
 
@@ -946,8 +1216,11 @@ struct MediaSurfaceView: View {
     case .togglePlayPause: presentation.isPlaying ? "pause.fill" : "play.fill"
     case .next: "forward.end.fill"
     case .seek: "slider.horizontal.3"
+    case .setPlaybackRate: "gauge.with.dots.needle.50percent"
+    case .skipForward: "goforward"
+    case .skipBackward: "gobackward"
     case .hideSource: "xmark"
-    case .favorite: "heart"
+    case .favorite: presentation.isActive(action) ? "heart.fill" : "heart"
     case .shuffle: "shuffle"
     case .repeatMode: "repeat"
     case .repeatOne: "repeat.1"
@@ -969,15 +1242,18 @@ struct MediaSurfaceView: View {
   private func label(for action: MediaSurfaceAction) -> String {
     switch action {
     case .openPlayer: "打开播放器"
-    case .previous: "上一首"
+    case .previous: presentation.metadata.kind.usesTimeJumps ? "上一集" : "上一首"
     case .togglePlayPause: presentation.isPlaying ? "暂停" : "播放"
-    case .next: "下一首"
+    case .next: presentation.metadata.kind.usesTimeJumps ? "下一集" : "下一首"
     case .seek: "调整播放进度"
+    case .setPlaybackRate: "播放速度"
+    case .skipForward: "快进"
+    case .skipBackward: "快退"
     case .hideSource: "隐藏来源"
-    case .favorite: "收藏"
+    case .favorite: presentation.favoriteLabel
     case .shuffle: "随机播放"
     case .repeatMode: "循环模式"
-    case .repeatOne: "单曲循环"
+    case .repeatOne: presentation.repeatOneLabel
     case .copySource: "复制来源链接"
     }
   }
@@ -989,6 +1265,9 @@ struct MediaSurfaceView: View {
     case .togglePlayPause: "playPause"
     case .next: "next"
     case .seek: "seek"
+    case .setPlaybackRate: "playbackRate"
+    case .skipForward: "skipForward"
+    case .skipBackward: "skipBackward"
     case .hideSource: "hideSource"
     case .favorite: "favorite"
     case .shuffle: "shuffle"
@@ -1025,12 +1304,9 @@ struct MediaSurfaceView: View {
   private func mediaBackground(artwork: CGImage?) -> some View {
     switch presentationStyle {
     case .notchAttached:
-      Color.black
+      Color.clear
     case .floatingCapsule:
       ZStack {
-        Color.black.opacity(
-          reduceTransparency ? 1 : payload.appearance.backgroundOpacity
-        )
         if payload.appearance.artworkTreatment == .gradient {
           LinearGradient(
             colors: [.purple.opacity(0.42), .blue.opacity(0.2), .clear],
@@ -1248,5 +1524,144 @@ private struct ArtworkFlipModifier: ViewModifier {
         perspective: 0.72
       )
       .opacity(opacity)
+  }
+}
+
+struct MediaBadges: View {
+  let player: MediaSurfacePresentation
+
+  var body: some View {
+    HStack(spacing: 4) {
+      ForEach(player.badgeLabels, id: \.self) { label in
+        HStack(spacing: 2) {
+          if player.metadata.isLive && label == player.contentLabel {
+            Circle().fill(.red).frame(width: 5, height: 5)
+          }
+          Text(label).font(.system(size: 9, weight: .medium)).lineLimit(1)
+            .minimumScaleFactor(0.78)
+        }
+        .foregroundStyle(.white.opacity(0.83))
+        .padding(.horizontal, 4).padding(.vertical, 1)
+        .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+      }
+    }
+    .accessibilityElement(children: .combine)
+  }
+}
+
+struct MediaJumpControl: View {
+  let player: MediaSurfacePresentation
+  let forward: Bool
+  let onAction: (MediaSurfaceAction) -> Void
+  var size: CGFloat = 19
+
+  var body: some View {
+    if let seconds = player.interval(forward: forward) {
+      let label = (forward ? "快进 " : "快退 ") + seconds.formatted() + " 秒"
+      let hasNumber = [5.0, 10, 15, 30, 45, 60, 90].contains(seconds)
+      let icon = (forward ? "goforward" : "gobackward") + (hasNumber ? ".\(Int(seconds))" : "")
+      Button {
+        if let action = player.jump(forward: forward, at: .now) { onAction(action) }
+      } label: {
+        Image(systemName: icon)
+          .font(.system(size: size, weight: .medium))
+          .frame(maxWidth: .infinity, minHeight: 30)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(SurfacePressButtonStyle())
+      .disabled(!player.areControlsEnabled)
+      .help(label).accessibilityLabel(label)
+      .accessibilityIdentifier(forward ? "media.action.skipForward" : "media.action.skipBackward")
+    } else {
+      Color.clear.accessibilityHidden(true)
+    }
+  }
+}
+
+/// Draw the button in SwiftUI so the same label is available to the island's
+/// cached transition image. Only an explicit click opens the native menu.
+struct MediaPlaybackRateMenu: View {
+  let player: MediaSurfacePresentation
+  let onAction: (MediaSurfaceAction) -> Void
+  @State private var activeMenu: NSMenu?
+  private static weak var trackingMenu: RateMenu?
+
+  /// Moving from the island into its pop-up menu is still one interaction.
+  static func deferPointerExit(_ reconcile: @escaping @MainActor () -> Void) -> Bool {
+    guard let trackingMenu else { return false }
+    trackingMenu.onDismiss = reconcile
+    return true
+  }
+
+  private func speed(_ rate: Double) -> String {
+    rate.formatted(.number.precision(.fractionLength(0...3))) + "×"
+  }
+
+  var body: some View {
+    let selected = player.reportedPlaybackRate.map(speed) ?? "倍速"
+    Button(action: chooseRate) {
+      Text(selected)
+        .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .frame(maxWidth: 43, minHeight: 21)
+        .background(.white.opacity(0.14), in: Capsule())
+        .frame(maxWidth: .infinity, minHeight: 30)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(SurfacePressButtonStyle())
+    .disabled(!player.areControlsEnabled)
+    .help("播放速度")
+    .accessibilityLabel("播放速度")
+    .accessibilityValue(selected)
+    .accessibilityIdentifier("media.action.playbackRate")
+    .onDisappear { cancelMenu() }
+    .onChange(of: player.sessionID) { cancelMenu() }
+    .onChange(of: player.artworkTransitionIdentity.contentRevision) { cancelMenu() }
+    .onChange(of: player.playbackRates) { cancelMenu() }
+    .onChange(of: player.areControlsEnabled) { cancelMenu() }
+  }
+
+  private func cancelMenu() {
+    activeMenu?.cancelTracking()
+    activeMenu = nil
+  }
+
+  private func chooseRate() {
+    guard player.areControlsEnabled, !player.playbackRates.isEmpty, activeMenu == nil else {
+      return
+    }
+    let menu = RateMenu(title: "播放速度")
+    for rate in player.playbackRates {
+      let item = menu.addItem(
+        withTitle: speed(rate), action: #selector(RateMenu.pick(_:)), keyEquivalent: "")
+      item.target = menu
+      item.representedObject = NSNumber(value: rate)
+      item.state = rate == player.reportedPlaybackRate ? .on : .off
+    }
+    activeMenu = menu
+    Self.trackingMenu = menu
+    defer {
+      activeMenu = nil
+      Self.trackingMenu = nil
+      menu.onDismiss?()
+    }
+    var location = NSEvent.mouseLocation
+    if NSApp.currentEvent?.type == .keyDown, let window = NSApp.keyWindow {
+      location = NSPoint(x: window.frame.midX, y: window.frame.midY)
+    }
+    if menu.popUp(positioning: nil, at: location, in: nil),
+      activeMenu === menu, let rate = menu.rate
+    {
+      onAction(.setPlaybackRate(rate))
+    }
+  }
+
+  @MainActor private final class RateMenu: NSMenu {
+    private(set) var rate: Double?
+    var onDismiss: (@MainActor () -> Void)?
+
+    @objc func pick(_ item: NSMenuItem) {
+      rate = (item.representedObject as? NSNumber)?.doubleValue
+    }
   }
 }

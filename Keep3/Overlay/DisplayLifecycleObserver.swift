@@ -23,6 +23,7 @@ final class DisplayLifecycleCoordinator {
   private let onDeactivate: () -> Void
   private let onActivate: () -> Void
   private var unavailableReasons: Set<UnavailableReason> = []
+  var isAvailable: Bool { unavailableReasons.isEmpty }
 
   init(
     onRefresh: @escaping () -> Void,

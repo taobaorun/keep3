@@ -10,8 +10,7 @@ actor UnavailableMediaRemoteAdapter: MediaSessionAdapter {
 
   func send(
     _: MediaSurfaceAction,
-    to _: String,
-    capabilityRevision _: UInt64
+    to _: MediaCommandTarget
   ) -> MediaCommandDispatchResult {
     .rejected
   }
@@ -22,6 +21,7 @@ actor MediaRemoteAdapter: MediaSessionAdapter {
   private static let requestTimeout: TimeInterval = 2
 
   private let onSnapshot: MediaAdapterSnapshotDelivery
+  private var source = MediaPlaybackSource.automatic
   private var connection: NSXPCConnection?
   private var receiver: MediaRemoteClientReceiver?
   private var connectionGeneration = MediaAdapterConnectionGeneration()
@@ -31,6 +31,10 @@ actor MediaRemoteAdapter: MediaSessionAdapter {
 
   init(onSnapshot: @escaping MediaAdapterSnapshotDelivery = { _ in }) {
     self.onSnapshot = onSnapshot
+  }
+
+  func selectSource(_ source: MediaPlaybackSource) async {
+    self.source = source
   }
 
   func start() async -> MediaCompatibilityReport {
@@ -114,7 +118,8 @@ actor MediaRemoteAdapter: MediaSessionAdapter {
     service.startMonitoring(
       runningApplications:
         workspaceContext.0.map(\.propertyList) as NSArray,
-      frontmostBundleIdentifier: workspaceContext.1
+      frontmostBundleIdentifier: workspaceContext.1,
+      source: source.rawValue
     ) { started in
       monitoringRequest.complete(with: started)
     }
@@ -164,8 +169,7 @@ actor MediaRemoteAdapter: MediaSessionAdapter {
 
   func send(
     _ action: MediaSurfaceAction,
-    to sessionID: String,
-    capabilityRevision: UInt64
+    to target: MediaCommandTarget
   ) async -> MediaCommandDispatchResult {
     guard let command = action.remoteCommand,
       let connection,
@@ -177,8 +181,10 @@ actor MediaRemoteAdapter: MediaSessionAdapter {
     let request = OneShotRequest<Bool>()
     service.sendCommand(
       command.name.rawValue,
-      sessionID: sessionID,
-      capabilityRevision: NSNumber(value: capabilityRevision),
+      sessionID: target.sessionID,
+      capabilityRevision: NSNumber(value: target.capabilityRevision),
+      contentRevision: NSNumber(value: target.contentRevision),
+      requiresClient: target.requiresClient,
       value: command.value
     ) { accepted in
       request.complete(with: accepted)
@@ -361,13 +367,13 @@ private final class MediaRemoteClientReceiver: NSObject,
   }
 }
 
-private struct MediaRemoteCommand {
+struct MediaRemoteCommand {
   let name: MediaRemoteCommandName
   let value: NSNumber?
 }
 
 extension MediaSurfaceAction {
-  fileprivate var remoteCommand: MediaRemoteCommand? {
+  var remoteCommand: MediaRemoteCommand? {
     switch self {
     case .openPlayer:
       return nil
@@ -385,11 +391,23 @@ extension MediaSurfaceAction {
         name: .seek,
         value: NSNumber(value: time)
       )
+    case .setPlaybackRate(let rate):
+      guard (0.1...8).contains(rate) else { return nil }
+      return .init(name: .playbackRate, value: NSNumber(value: rate))
+    case .skipForward(let interval), .skipBackward(let interval):
+      guard (1...600).contains(interval) else { return nil }
+      return .init(
+        name: self == .skipForward(by: interval) ? .skipForward : .skipBackward,
+        value: NSNumber(value: interval))
     case .shuffle:
       return MediaRemoteCommand(name: .shuffle, value: nil)
     case .repeatMode:
       return MediaRemoteCommand(name: .repeatMode, value: nil)
-    case .hideSource, .favorite, .repeatOne, .copySource:
+    case .favorite:
+      return .init(name: .favorite, value: nil)
+    case .repeatOne:
+      return .init(name: .repeatOne, value: nil)
+    case .hideSource, .copySource:
       return nil
     }
   }

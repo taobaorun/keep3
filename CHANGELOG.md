@@ -2,6 +2,110 @@
 
 All notable user-facing changes to Keep3 are recorded here.
 
+## [1.3.0] - Unreleased
+
+### Added
+
+- Browse a full month, pick a date, or expand the all-day group. Link a meeting
+  to a priority to bring it back briefly after the meeting. Silence or hide one
+  occurrence, and schedule reminders before the event and when it starts.
+- Choose lock screen widget order, music card position, playback and volume
+  permissions, idle timeout, screen saver visibility and lock-time alerts.
+- Select a playback source, change supported speeds, jump through long audio
+  and video, and return to an unambiguous browser tab. A separate Chrome
+  companion is available. Media badges reflect reported playback metadata.
+- Preview original device models and sounds, view reported earbud and case
+  levels, and customize alerts separately for volume, brightness and Focus.
+- Practice gestures without changing playback, check feature permissions,
+  and optionally use approximate location for weather.
+
+## [1.2.1] - Local build
+
+### Changed
+
+- Keep3 now plays “Three Knocks” (三叩) when you lock or unlock your Mac.
+  Three soft notes settle into a low tap on lock and rise to a light ring
+  on unlock. Both sounds are synthesized locally without recorded samples.
+  The separate sound switches and preview buttons work as before.
+
+## [1.2.0] - Local build
+
+### Added
+
+- The top lock icon closes and opens with separate, original sound cues.
+  Listen to either sound and preview the sequence without locking your Mac.
+- Read selected status fields in a row below the clock. See album art, the
+  song, artist and progress on a separate read-only music card. Choose a
+  clear, reflective glass or frosted background.
+- Album details and the two sounds have separate preferences. The music card
+  follows the player that was playing at lock time while its subscription
+  remains active. Activity from another source stays off the lock screen.
+
+## [1.1.5] - Local build
+
+### Fixed
+
+- Place opt-in lock widgets in their own temporary display group on compatible
+  Macs. Keep the desktop preview separate and release the group on unlock.
+  The group relies on private macOS graphics APIs and may be unavailable
+  after system updates.
+
+## [1.1.4] - Local build
+
+### Fixed
+
+- Show the opt-in summary in a dedicated read-only lock panel below the clock.
+  Restore it when a locked display wakes, and cancel it immediately on unlock.
+- Keep the desktop preview separate from the lock screen. Report when no
+  selected information is available or macOS reports the panel as obscured.
+
+## [1.1.3] - Local build
+
+### Changed
+
+- Removed the return-to-priorities button from the player. Playback controls
+  stay centered. Swipe down or middle-click to switch activities.
+
+## [1.1.2] - Local build
+
+### Fixed
+
+- Keep both upper corners of the notch symmetrical as it expands and
+  contracts. The left edge no longer bends into the player.
+
+## [1.1.1] - Local build
+
+### Fixed
+
+- Keep the top corners rounded during hover and keep the notch anchored when
+  switching between priorities, media, the two-column view and the calendar.
+- Let gestures reverse an opening panel. A mouse click no longer pins the
+  panel when Keep3 is frontmost. Explicit keyboard navigation still stays open.
+- Keep the calendar visible when pausing playback in the two-column view.
+  Players with no timeline or track controls use a shorter single-row layout.
+
+## [1.1.0] - Local build
+
+### Added
+
+- Adjust the top display for a built-in, primary, specific, or every screen.
+  Hover to preview or choose a delay to expand. Click the sides to return to
+  the player or pause. Pull back before releasing to cancel a swipe.
+- Keep the panel open while cycling activities with a downward swipe or
+  middle click. View playback and calendar side by side and open a supported
+  meeting link. Each calendar has separate compact and expanded visibility.
+- Preview system feedback in Settings. Choose power, headphones, Focus,
+  brightness, volume, and departure reminders. Media key handling, audio
+  analysis, travel estimates, weather and lock screen summaries are opt-in.
+- See the [interaction and permissions guide](docs/keep3-island.md).
+
+### Changed
+
+- Preserve the current activity across transient feedback and discard stale
+  preview or notification completions. Cache expensive regions during panel
+  transitions and honor Reduce Motion and Reduce Transparency.
+- Preserve individual accessibility identifiers in the editor and History.
+
 ## [1.0.6] - 2026-12-12
 
 ### Changed

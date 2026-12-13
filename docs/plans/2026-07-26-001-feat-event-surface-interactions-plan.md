@@ -374,7 +374,7 @@ sequenceDiagram
   4. Render title and artist in one right-to-left inline transition, preserve the current panel height, and extend only toward the requested direction by atomically resizing the top-aligned panel around the transient visible envelope.
   5. Use opacity and content replacement without directional travel under Reduce Motion.
 - **Execution note:** Characterize gesture-threshold timing and command-confirmation tests before changing presentation state.
-- **Patterns to follow:** Generation-safe pending commands in `MediaCommandCoordinator`; manual timers in `MediaSurfaceInteractionModelTests`; current dirty Alcove-aligned media layout as the visual baseline.
+- **Patterns to follow:** Use generation checks for pending commands in `MediaCommandCoordinator` and manual timers in `MediaSurfaceInteractionModelTests`. Preserve the existing Keep3 media layout in the working tree as the visual baseline.
 - **Test scenarios:**
   - A previous gesture creates left pending direction and a next gesture creates right pending direction.
   - Accepted-without-content-change and rejected commands retract without a peek or completion haptic.

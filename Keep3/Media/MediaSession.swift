@@ -2,7 +2,7 @@ import Foundation
 
 extension NSNumber {
   var exactUInt64: UInt64? {
-    guard CFGetTypeID(self) != CFBooleanGetTypeID() else {
+    guard CFGetTypeID(self) != CFBooleanGetTypeID(), doubleValue.isFinite else {
       return nil
     }
     var value = decimalValue
@@ -34,6 +34,9 @@ enum MediaCapability: String, CaseIterable, Codable, Hashable, Sendable {
   case previous
   case next
   case seek
+  case playbackRate
+  case skipForward
+  case skipBackward
   case favorite
   case shuffle
   case repeatMode
@@ -54,6 +57,8 @@ enum MediaRemoteCapabilityPolicy {
       return .shuffle
     case 7:
       return .repeatMode
+    case 24:
+      return .seek
     default:
       return nil
     }
@@ -89,6 +94,7 @@ struct MediaArtworkPayload: Equatable, Sendable {
 
 struct MediaSession: Equatable, Sendable {
   static let maximumArtworkBytes = 5_000_000
+  static let maximumDuration: TimeInterval = 31_536_000
   static let maximumSessionIDBytes = 128
   static let maximumBundleIdentifierBytes = 255
   static let maximumMetadataBytes = 512
@@ -107,6 +113,12 @@ struct MediaSession: Equatable, Sendable {
   let duration: TimeInterval?
   let progress: TimeInterval?
   let progressSampleDate: Date?
+  let reportedPlaybackRate: Double?
+  var playbackRate: Double { reportedPlaybackRate ?? 1 }
+  let playbackRates: [Double]
+  let skipForwardInterval: TimeInterval?
+  let skipBackwardInterval: TimeInterval?
+  let metadata: MediaPlaybackMetadata
   let capabilities: Set<MediaCapability>
 
   static func normalize(_ wire: MediaSessionWirePayload) -> MediaSession? {
@@ -116,10 +128,40 @@ struct MediaSession: Equatable, Sendable {
         maximum: maximumSessionIDBytes
       )
     else { return nil }
-    let duration = wire.duration.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-    let progress = wire.progress.flatMap {
-      $0.isFinite && $0 >= 0 && (duration == nil || $0 <= duration!) ? $0 : nil
+    let duration =
+      wire.metadata.isLive
+      ? nil
+      : wire.duration.flatMap {
+        $0.isFinite && (0...maximumDuration).contains($0) ? $0 : nil
+      }
+    let progress =
+      wire.metadata.isLive
+      ? nil
+      : wire.progress.flatMap {
+        $0.isFinite && $0 >= 0 && (duration == nil || $0 <= duration!) ? $0 : nil
+      }
+    var capabilities = Set(wire.capabilities.compactMap(MediaCapability.init(rawValue:)))
+    let source = bounded(wire.sourceBundleIdentifier, maximum: maximumBundleIdentifierBytes)
+    if source == nil { capabilities.subtract([.favorite, .repeatOne]) }
+    if wire.metadata.isLive {
+      capabilities.subtract([
+        .seek, .playbackRate, .skipForward, .skipBackward, .favorite, .repeatOne,
+      ])
     }
+    if wire.metadata.isFavorite == nil { capabilities.remove(.favorite) }
+    if wire.metadata.repeatMode == nil { capabilities.remove(.repeatOne) }
+    let rates =
+      capabilities.contains(.playbackRate)
+      ? MediaRemoteTransport.validRates(wire.playbackRates.map(NSNumber.init(value:))) : []
+    let forward =
+      capabilities.contains(.skipForward)
+      ? MediaSkipCommand.validInterval(wire.skipForwardInterval.map(NSNumber.init(value:))) : nil
+    let backward =
+      capabilities.contains(.skipBackward)
+      ? MediaSkipCommand.validInterval(wire.skipBackwardInterval.map(NSNumber.init(value:))) : nil
+    if rates.isEmpty { capabilities.remove(.playbackRate) }
+    if forward == nil { capabilities.remove(.skipForward) }
+    if backward == nil { capabilities.remove(.skipBackward) }
     let progressSampleDate =
       progress == nil
       ? nil
@@ -128,10 +170,7 @@ struct MediaSession: Equatable, Sendable {
       }
     return .init(
       sessionID: sessionID,
-      sourceBundleIdentifier: bounded(
-        wire.sourceBundleIdentifier,
-        maximum: maximumBundleIdentifierBytes
-      ),
+      sourceBundleIdentifier: source,
       title: bounded(wire.title, maximum: maximumMetadataBytes),
       artist: bounded(wire.artist, maximum: maximumMetadataBytes),
       album: bounded(wire.album, maximum: maximumMetadataBytes),
@@ -150,7 +189,9 @@ struct MediaSession: Equatable, Sendable {
       duration: duration,
       progress: progress,
       progressSampleDate: progressSampleDate,
-      capabilities: Set(wire.capabilities.compactMap(MediaCapability.init(rawValue:)))
+      reportedPlaybackRate: wire.playbackRate.flatMap { (0.1...8).contains($0) ? $0 : nil },
+      playbackRates: rates, skipForwardInterval: forward, skipBackwardInterval: backward,
+      metadata: wire.metadata, capabilities: capabilities
     )
   }
 
@@ -328,7 +369,24 @@ struct MediaAdapterSnapshot: Equatable, Sendable {
             .finiteDoubleExcludingBoolean.map {
               Date(timeIntervalSince1970: $0)
             },
-          capabilities: capabilities
+          capabilities: capabilities,
+          playbackRate: (propertyList["playbackRate"] as? NSNumber)?.finiteDoubleExcludingBoolean,
+          playbackRates: MediaRemoteTransport.validRates(
+            propertyList["playbackRates"] as? [NSNumber] ?? []),
+          skipForwardInterval: MediaSkipCommand.validInterval(
+            propertyList["skipForwardInterval"] as? NSNumber),
+          skipBackwardInterval: MediaSkipCommand.validInterval(
+            propertyList["skipBackwardInterval"] as? NSNumber),
+          metadata: MediaPlaybackMetadata(
+            kind: (propertyList["contentKind"] as? String)
+              .flatMap(MediaContentKind.init(rawValue:)) ?? .unknown,
+            isLive: MediaPlaybackMetadata.flag(propertyList["isLive"]),
+            badges: Set(
+              (propertyList["badges"] as? [String] ?? [])
+                .compactMap(MediaFormatBadge.init(rawValue:))),
+            isFavorite: MediaPlaybackMetadata.optionalFlag(propertyList["isFavorite"]),
+            repeatMode: MediaRepeatMode.read(propertyList["repeatMode"])
+          )
         )
       )
     else {
@@ -367,6 +425,11 @@ struct MediaSessionWirePayload: Equatable, Sendable {
   let progress: TimeInterval?
   let progressSampleDate: Date?
   let capabilities: [String]
+  let playbackRate: Double?
+  let playbackRates: [Double]
+  let skipForwardInterval: TimeInterval?
+  let skipBackwardInterval: TimeInterval?
+  let metadata: MediaPlaybackMetadata
 
   init(
     sessionID: String,
@@ -381,9 +444,19 @@ struct MediaSessionWirePayload: Equatable, Sendable {
     duration: TimeInterval?,
     progress: TimeInterval?,
     progressSampleDate: Date? = nil,
-    capabilities: [String]
+    capabilities: [String],
+    playbackRate: Double? = nil,
+    playbackRates: [Double] = [],
+    skipForwardInterval: TimeInterval? = nil,
+    skipBackwardInterval: TimeInterval? = nil,
+    metadata: MediaPlaybackMetadata = .init()
   ) {
     self.sessionID = sessionID
+    self.playbackRate = playbackRate
+    self.playbackRates = playbackRates
+    self.skipForwardInterval = skipForwardInterval
+    self.skipBackwardInterval = skipBackwardInterval
+    self.metadata = metadata
     self.sourceBundleIdentifier = sourceBundleIdentifier
     self.title = title
     self.artist = artist

@@ -52,9 +52,14 @@ struct TopSurfaceKeyboardNavigationGuidance: Equatable, Sendable {
 
   static func calendar(
     level: SurfaceLevel = .compact,
-    hasAlternativeComponents: Bool = false
+    hasAlternativeComponents: Bool = false,
+    showingMonth: Bool = false
   ) -> Self {
     var instructions: [String] = []
+    if showingMonth {
+      instructions.append("←/→ 选择日期")
+      instructions.append("Return 在日历中打开所选日期")
+    }
     appendVerticalNavigation(
       level: level,
       hasAlternativeComponents: hasAlternativeComponents,
@@ -301,136 +306,76 @@ struct ExpandedSurfaceContentLayout: Equatable {
 
 struct TopSurfaceShape: Shape {
   let presentationStyle: TopSurfacePresentationStyle
-  private var topShoulderInset: CGFloat
-  private var topShoulderDepth: CGFloat
-  private var bottomRadius: CGFloat
-  private var floatingRadius: CGFloat
+  private(set) var shoulder: CGFloat
+  private(set) var radius: CGFloat
 
   init(
-    presentationStyle: TopSurfacePresentationStyle,
-    isExpanded: Bool,
+    presentationStyle: TopSurfacePresentationStyle, isExpanded: Bool,
     isQuickPeek: Bool = false
   ) {
     self.presentationStyle = presentationStyle
-    if isExpanded {
-      topShoulderInset = 14
-      topShoulderDepth = 14
-      bottomRadius = 24
-      floatingRadius = 24
-    } else if isQuickPeek {
-      topShoulderInset = 7
-      topShoulderDepth = 7
-      bottomRadius = 19
-      floatingRadius = 22
+    if presentationStyle.isAttached {
+      shoulder = isExpanded ? 20 : 8
+      radius = isExpanded ? 35.5 : (isQuickPeek ? 19.5 : 11.5)
     } else {
-      topShoulderInset = 6
-      topShoulderDepth = 6
-      bottomRadius = 14
-      floatingRadius = 22
+      shoulder = 0
+      radius = isExpanded ? 32 : 22
     }
   }
 
-  var animatableData:
-    AnimatablePair<CGFloat, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>>
-  {
-    get {
-      AnimatablePair(
-        topShoulderInset,
-        AnimatablePair(
-          topShoulderDepth,
-          AnimatablePair(bottomRadius, floatingRadius)
-        )
-      )
-    }
-    set {
-      topShoulderInset = newValue.first
-      topShoulderDepth = newValue.second.first
-      bottomRadius = newValue.second.second.first
-      floatingRadius = newValue.second.second.second
-    }
+  var animatableData: AnimatablePair<CGFloat, CGFloat> {
+    get { AnimatablePair(shoulder, radius) }
+    set { (shoulder, radius) = (newValue.first, newValue.second) }
   }
 
   func path(in rect: CGRect) -> Path {
-    switch presentationStyle {
-    case .floatingCapsule:
-      return RoundedRectangle(
-        cornerRadius: floatingRadius,
-        style: .continuous
-      ).path(in: rect)
-    case .notchAttached:
-      return topAttachedPath(in: rect)
+    guard rect.width > 0, rect.height > 0 else { return Path() }
+    let corner = min(rect.width / 2, max(0, radius))
+    guard presentationStyle.isAttached else {
+      return RoundedRectangle(cornerRadius: min(corner, rect.height / 2), style: .continuous)
+        .path(in: rect)
     }
-  }
-
-  private func topAttachedPath(in rect: CGRect) -> Path {
-    let shoulderInset = min(topShoulderInset, rect.width / 4)
-    let shoulderDepth = min(topShoulderDepth, rect.height / 2)
-    let resolvedBottomRadius = min(
-      bottomRadius,
-      rect.width / 2,
-      max(0, rect.height - shoulderDepth)
-    )
-
+    // Trace the concave shoulders and both lower corners as one continuous
+    // outline. Both halves of each corner meet at the same diagonal tangent.
+    let s = max(0, min(24, shoulder, rect.width / 4, rect.height / 2))
+    let r = max(0, min(corner, rect.width / 2 - s, rect.height - s))
+    // From each vertical wall, the horizontal handle points out to its screen edge.
+    let handle = s * 0.40
+    let x1 = rect.minX + s
+    let x2 = rect.maxX - s
+    let top = rect.minY
+    let bottom = rect.maxY
     var path = Path()
-    path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+    path.move(to: CGPoint(x: rect.minX, y: top))
+    path.addLine(to: CGPoint(x: rect.maxX, y: top))
     path.addCurve(
-      to: CGPoint(
-        x: rect.maxX - shoulderInset,
-        y: rect.minY + shoulderDepth
-      ),
-      control1: CGPoint(
-        x: rect.maxX - (shoulderInset * 0.12),
-        y: rect.minY
-      ),
-      control2: CGPoint(
-        x: rect.maxX - shoulderInset,
-        y: rect.minY + (shoulderDepth * 0.35)
-      )
-    )
-    path.addLine(
-      to: CGPoint(
-        x: rect.maxX - shoulderInset,
-        y: rect.maxY - resolvedBottomRadius
-      )
-    )
-    path.addQuadCurve(
-      to: CGPoint(
-        x: rect.maxX - shoulderInset - resolvedBottomRadius,
-        y: rect.maxY
-      ),
-      control: CGPoint(x: rect.maxX - shoulderInset, y: rect.maxY)
-    )
-    path.addLine(
-      to: CGPoint(
-        x: rect.minX + shoulderInset + resolvedBottomRadius,
-        y: rect.maxY
-      )
-    )
-    path.addQuadCurve(
-      to: CGPoint(
-        x: rect.minX + shoulderInset,
-        y: rect.maxY - resolvedBottomRadius
-      ),
-      control: CGPoint(x: rect.minX + shoulderInset, y: rect.maxY)
-    )
-    path.addLine(
-      to: CGPoint(
-        x: rect.minX + shoulderInset,
-        y: rect.minY + shoulderDepth
-      )
-    )
+      to: .init(x: x2, y: top + s),
+      control1: .init(x: x2 + handle, y: top),
+      control2: .init(x: x2, y: top + handle))
+    path.addLine(to: .init(x: x2, y: bottom - r))
+    let d = r * 0.196
     path.addCurve(
-      to: CGPoint(x: rect.minX, y: rect.minY),
-      control1: CGPoint(
-        x: rect.minX + shoulderInset,
-        y: rect.minY + (shoulderDepth * 0.35)
-      ),
-      control2: CGPoint(
-        x: rect.minX + (shoulderInset * 0.12),
-        y: rect.minY
-      )
-    )
+      to: .init(x: x2 - d, y: bottom - d),
+      control1: .init(x: x2, y: bottom - 0.61 * r),
+      control2: .init(x: x2, y: bottom - 2 * d))
+    path.addCurve(
+      to: .init(x: x2 - r, y: bottom),
+      control1: .init(x: x2 - 2 * d, y: bottom),
+      control2: .init(x: x2 - 0.61 * r, y: bottom))
+    path.addLine(to: .init(x: x1 + r, y: bottom))
+    path.addCurve(
+      to: .init(x: x1 + d, y: bottom - d),
+      control1: .init(x: x1 + 0.61 * r, y: bottom),
+      control2: .init(x: x1 + 2 * d, y: bottom))
+    path.addCurve(
+      to: .init(x: x1, y: bottom - r),
+      control1: .init(x: x1, y: bottom - 2 * d),
+      control2: .init(x: x1, y: bottom - 0.61 * r))
+    path.addLine(to: .init(x: x1, y: top + s))
+    path.addCurve(
+      to: .init(x: rect.minX, y: top),
+      control1: .init(x: x1, y: top + handle),
+      control2: .init(x: x1 - handle, y: top))
     path.closeSubpath()
     return path
   }
@@ -804,21 +749,7 @@ struct TopSurfaceView: View {
     }
     .foregroundStyle(.white)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background {
-      surfaceShape
-        .fill(.black.opacity(surfaceBackgroundOpacity))
-    }
-    .mask {
-      surfaceShape
-        .fill(.white)
-    }
-    .overlay(alignment: .top) {
-      if case .notchAttached = presentationStyle {
-        Rectangle()
-          .fill(.black)
-          .frame(height: 1)
-      }
-    }
+    .standaloneIsland(surfaceShape, opacity: surfaceBackgroundOpacity)
   }
 
   @ViewBuilder
@@ -1011,9 +942,17 @@ struct TopSurfaceView: View {
 
   @ViewBuilder
   private var supportingContent: some View {
-    if content.displayDetails != nil || !content.displaySubitems.isEmpty {
+    if content.expandedContentClass == .supportingContent {
       ScrollView(.vertical) {
         VStack(alignment: .leading, spacing: 5) {
+          if let meeting = content.linkedMeeting {
+            Label(meeting.label, systemImage: "calendar")
+              .font(.caption.weight(.medium))
+              .foregroundStyle(.mint)
+              .lineLimit(2)
+              .accessibilityLabel("关联日程，\(meeting.label)")
+              .accessibilityIdentifier("overlay.linkedMeeting")
+          }
           if let details = content.displayDetails {
             Text(details)
               .font(.caption)

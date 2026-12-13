@@ -174,10 +174,18 @@ enum MediaRemoteDormantPlayerPolicy {
     from applications: [MediaRemoteRunningApplication],
     discoveredBundleIdentifiers: Set<String>,
     frontmostBundleIdentifier: String?,
-    previouslySelectedBundleIdentifier: String?
+    previouslySelectedBundleIdentifier: String?,
+    registeredClients: [MediaRemotePlayerIdentity] = []
   ) -> MediaRemoteRunningApplication? {
-    let eligible = applications.filter {
-      discoveredBundleIdentifiers.contains($0.bundleIdentifier)
+    // A registered player supersedes any dormant copy of that bundle. Do
+    // not construct a synthetic client from a stale PID after a restart.
+    let eligible = applications.filter { app in
+      guard discoveredBundleIdentifiers.contains(app.bundleIdentifier) else { return false }
+      let clients = registeredClients.filter {
+        guard case .registered(let bundleID, _) = $0 else { return false }
+        return bundleID == app.bundleIdentifier
+      }
+      return clients.isEmpty || clients.contains { $0.matches(app) }
     }
     for bundleIdentifier in [
       frontmostBundleIdentifier,

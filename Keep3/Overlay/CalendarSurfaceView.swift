@@ -218,6 +218,11 @@ struct CalendarSurfaceView: View {
   let onRequestKeyboardNavigation: () -> Void
   let onSurfaceNavigation: (SurfaceGestureIntent) -> Void
 
+  var onLeftHover: (Bool) -> Void = { _ in }
+  var onJoinMeeting: (CalendarEvent) -> Void = { _ in }
+  var onOpenCalendar: (CalendarEvent?) -> Void = { _ in }
+  var onAgenda: (CalendarAgendaAction) -> Void = { _ in }
+  @Environment(\.islandOptions) private var render
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -230,25 +235,35 @@ struct CalendarSurfaceView: View {
         Color.clear
       case .compact:
         compactContent(presentation)
+          .overlay(alignment: .leading) { calendarSourceTarget }
+          .overlay(alignment: .trailing) {
+            if let event = payload.state.events.first, event.meeting != nil {
+              meetingButton(event).padding(.trailing, 9)
+            }
+          }
       case .expanded:
-        expandedContent(presentation)
+        CalendarAgendaView(
+          payload: payload, presentation: presentation,
+          onJoin: onJoinMeeting, onOpen: onOpenCalendar, onAction: onAgenda
+        )
+        .padding(.horizontal, presentationStyle.isAttached ? 28 : 16)
+        .padding(.top, expandedTopInset + 10)
+        .padding(.bottom, 13)
       }
     }
     .foregroundStyle(.white)
     .frame(width: surfaceSize.width, height: surfaceSize.height)
-    .background {
-      surfaceShape.fill(
-        .black.opacity(reduceTransparency ? 1 : 0.96)
-      )
-    }
-    .clipShape(surfaceShape)
+    .standaloneIsland(surfaceShape, opacity: reduceTransparency ? 1 : 0.96)
     .animation(
       reduceMotion ? nil : .easeInOut(duration: 0.2),
       value: payload.revision
     )
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .accessibilityElement(children: .contain)
-    .accessibilityLabel(presentation.accessibilitySummary)
+    .accessibilityLabel(
+      payload.level == .expanded && payload.agenda.month != nil
+        ? "月历与日程" : presentation.accessibilitySummary
+    )
     .modifier(
       SurfaceAccessibilityNavigationModifier(
         component: .calendar,
@@ -256,6 +271,33 @@ struct CalendarSurfaceView: View {
         onNavigate: onSurfaceNavigation
       )
     )
+  }
+
+  private var calendarSourceTarget: some View {
+    Button {
+      onOpenCalendar(payload.state.events.first)
+    } label: {
+      Color.clear.frame(width: 40, height: surfaceSize.height).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { inside in
+      if !render.preferences.expandOnHover { onLeftHover(inside) }
+    }
+    .accessibilityLabel("打开日历")
+    .accessibilityIdentifier("calendar.source")
+  }
+
+  private func meetingButton(_ event: CalendarEvent) -> some View {
+    Button {
+      onJoinMeeting(event)
+    } label: {
+      Image(systemName: "video.fill")
+        .font(.system(size: 10, weight: .semibold)).padding(.horizontal, 7)
+        .frame(height: 21).background(.mint.opacity(0.22), in: Capsule())
+    }
+    .buttonStyle(SurfacePressButtonStyle())
+    .help("加入" + (event.meeting?.provider ?? "") + "会议")
+    .accessibilityLabel("加入会议").accessibilityIdentifier("calendar.join")
   }
 
   @ViewBuilder
@@ -285,6 +327,7 @@ struct CalendarSurfaceView: View {
             .truncationMode(.tail)
           Spacer(minLength: 0)
           refreshIndicator(isRefreshing: presentation.isRefreshing)
+          if payload.state.events.first?.meeting != nil { Color.clear.frame(width: 26) }
         }
         .padding(.horizontal, 11)
       }
@@ -326,7 +369,7 @@ struct CalendarSurfaceView: View {
             .truncationMode(.tail)
             .minimumScaleFactor(0.78)
             .padding(.leading, 9)
-            .padding(.trailing, 7)
+            .padding(.trailing, payload.state.events.first?.meeting == nil ? 7 : 36)
             .frame(
               width: layout.rightWingFrame.width,
               alignment: .leading
@@ -348,188 +391,17 @@ struct CalendarSurfaceView: View {
     .accessibilityIdentifier("calendar.compact")
   }
 
-  private func expandedContent(
-    _ presentation: CalendarSurfacePresentation
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 7) {
-        calendarSymbolBadge(size: 20)
-        Text("接下来")
-          .font(.system(size: 11, weight: .semibold))
-          .foregroundStyle(.white.opacity(0.76))
-        Spacer()
-        if !presentation.rows.isEmpty {
-          Text("\(presentation.rows.count) 项")
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.42))
-        }
-        refreshIndicator(isRefreshing: presentation.isRefreshing)
-      }
-      .frame(height: 20)
-      .padding(.bottom, 5)
-
-      if presentation.rows.isEmpty {
-        VStack(spacing: 7) {
-          ZStack {
-            Circle()
-              .fill(.white.opacity(0.065))
-              .frame(width: 38, height: 38)
-            if showsStateProgress {
-              ProgressView()
-                .controlSize(.small)
-                .tint(.white.opacity(0.62))
-            } else {
-              Image(systemName: emptyStateSymbolName)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white.opacity(0.48))
-            }
-          }
-          Text(presentation.statusMessage ?? "未来 24 小时没有安排")
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.white.opacity(0.72))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(.white.opacity(0.035))
-            .overlay {
-              RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(.white.opacity(0.06), lineWidth: 0.5)
-            }
-        }
-        .accessibilityIdentifier("calendar.empty")
-      } else if let primaryRow = presentation.primaryRow {
-        VStack(spacing: 0) {
-          primaryEventCard(primaryRow)
-
-          if !presentation.secondaryRows.isEmpty {
-            VStack(spacing: 0) {
-              ForEach(presentation.secondaryRows) { row in
-                secondaryEventRow(row)
-              }
-            }
-            .padding(.top, 4)
-            .accessibilityIdentifier("calendar.timeline")
-          }
-        }
-        .accessibilityIdentifier("calendar.events")
-      }
-
-      if presentation.hasRefreshFailure {
-        Label("暂时无法刷新，显示上次读取结果", systemImage: "exclamationmark.circle.fill")
-          .font(.system(size: 9, weight: .medium))
-          .foregroundStyle(.orange.opacity(0.74))
-          .lineLimit(1)
-          .padding(.top, 3)
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.top, expandedTopInset + 8)
-    .padding(.bottom, 8)
-    .accessibilityIdentifier("calendar.expanded")
-  }
-
-  private func primaryEventCard(
-    _ row: CalendarEventRowPresentation
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      HStack(spacing: 6) {
-        Text(row.statusLabel)
-          .font(.system(size: 9, weight: .bold))
-          .foregroundStyle(row.isOngoing ? Color.orange : Color.white.opacity(0.74))
-          .padding(.horizontal, 6)
-          .frame(height: 17)
-          .background(
-            row.isOngoing
-              ? Color.orange.opacity(0.12)
-              : Color.white.opacity(0.07),
-            in: Capsule()
-          )
-        Text(row.timeLabel)
-          .font(.system(size: 10.5, weight: .semibold))
-          .monospacedDigit()
-          .foregroundStyle(.white.opacity(0.58))
-        Spacer(minLength: 0)
-      }
-
-      Text(row.title)
-        .font(.system(size: 15, weight: .semibold))
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .minimumScaleFactor(0.82)
-    }
-    .padding(.horizontal, 10)
-    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-    .background {
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .fill(.white.opacity(0.065))
-        .overlay {
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .stroke(
-              row.isOngoing
-                ? Color.orange.opacity(0.22)
-                : Color.white.opacity(0.075),
-              lineWidth: 0.5
-            )
-        }
-    }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(row.accessibilityLabel)
-    .accessibilityIdentifier("calendar.primary")
-  }
-
-  private func secondaryEventRow(
-    _ row: CalendarEventRowPresentation
-  ) -> some View {
-    HStack(spacing: 6) {
-      Text(row.startsNewDayGroup ? row.dayLabel : "")
-        .font(.system(size: 8.5, weight: .semibold))
-        .foregroundStyle(.white.opacity(0.4))
-        .frame(width: 28, alignment: .leading)
-
-      ZStack {
-        Rectangle()
-          .fill(.white.opacity(0.11))
-          .frame(width: 0.5)
-        Circle()
-          .fill(
-            row.isOngoing
-              ? Color.orange.opacity(0.9)
-              : Color.white.opacity(0.32)
-          )
-          .frame(width: 4, height: 4)
-      }
-      .frame(width: 7, height: 18)
-      .accessibilityHidden(true)
-
-      Text(row.timeLabel)
-        .font(.system(size: 9.5, weight: .semibold))
-        .monospacedDigit()
-        .foregroundStyle(
-          row.isOngoing
-            ? Color.orange.opacity(0.86)
-            : Color.white.opacity(0.5)
-        )
-        .lineLimit(1)
-        .minimumScaleFactor(0.78)
-        .frame(width: 50, alignment: .leading)
-
-      Text(row.title)
-        .font(.system(size: 10.5, weight: .medium))
-        .foregroundStyle(.white.opacity(0.82))
-        .lineLimit(1)
-        .truncationMode(.tail)
-      Spacer(minLength: 0)
-    }
-    .frame(height: 18)
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(row.accessibilityLabel)
+  private var indicator: Color {
+    guard render.preferences.useCalendarColor, let event = payload.state.events.first,
+      event.source?.rgb != nil
+    else { return .white.opacity(0.76) }
+    return event.color
   }
 
   private var calendarSymbol: some View {
     Image(systemName: "calendar")
       .font(.system(size: 11, weight: .semibold))
-      .foregroundStyle(.white.opacity(0.76))
+      .foregroundStyle(indicator)
   }
 
   private func notchedCalendarSymbol(isOngoing: Bool) -> some View {
@@ -538,7 +410,7 @@ struct CalendarSurfaceView: View {
       .foregroundStyle(
         isOngoing
           ? Color.orange.opacity(0.9)
-          : Color.white.opacity(0.7)
+          : indicator
       )
       .accessibilityHidden(true)
   }
@@ -551,26 +423,6 @@ struct CalendarSurfaceView: View {
     }
     .frame(width: size, height: size)
     .accessibilityHidden(true)
-  }
-
-  private var showsStateProgress: Bool {
-    switch payload.state {
-    case .requestingPermission, .loading:
-      true
-    default:
-      false
-    }
-  }
-
-  private var emptyStateSymbolName: String {
-    switch payload.state {
-    case .disabled:
-      "calendar.badge.minus"
-    case .needsPermission, .restricted, .denied, .failed:
-      "calendar.badge.exclamationmark"
-    default:
-      "calendar.badge.clock"
-    }
   }
 
   @ViewBuilder

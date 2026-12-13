@@ -44,15 +44,40 @@ final class AppModel: ObservableObject {
 
   @Published private(set) var state: Keep3State
   @Published private(set) var selectedItemID: UUID?
+  @Published private(set) var calendarMeetings: [CalendarLinkedMeeting] = []
+  var onSelectPriority: () -> Void = {}
+  var onUnlinkMeeting: (Data) -> Void = { _ in }
+  var onCalendarPrioritiesChange: (([CalendarPriorityChoice], Set<UUID>?) -> Void)? {
+    didSet { publishCalendarPriorities() }
+  }
+
+  // Visibility follows the current cards. Only a successfully loaded or saved
+  // document can make an association eligible for permanent removal.
+  private func publishCalendarPriorities() {
+    guard let onCalendarPrioritiesChange else { return }
+    let visible = state.items.map { CalendarPriorityChoice(id: $0.id, title: $0.title) }
+    guard stateStore != nil, !hasUnsavedState, persistenceMessage == nil else {
+      onCalendarPrioritiesChange(visible, nil)
+      return
+    }
+    var retained = Set(visible.map(\.id))
+    if let pendingArchiveUndo { retained.insert(pendingArchiveUndo.archiveID) }
+    onCalendarPrioritiesChange(visible, retained)
+  }
+
+  func showCalendarMeetings(_ meetings: [CalendarLinkedMeeting]) {
+    if calendarMeetings != meetings { calendarMeetings = meetings }
+  }
+
   @Published private var actionMessage: String?
   @Published private var edits: [UUID: CardEdit] = [:]
   @Published var newItemTitle = "" {
     didSet {
       // Undoing into the last slot must not hide a new, unsubmitted title.
-      if pendingArchiveUndo != nil, state.items.count == Keep3State.maximumItemCount - 1,
+      if let pendingArchiveUndo, state.items.count == Keep3State.maximumItemCount - 1,
         !newItemTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       {
-        clearArchiveUndo()
+        dismissArchiveUndo(operationID: pendingArchiveUndo.operationID)
       }
     }
   }
@@ -148,6 +173,7 @@ final class AppModel: ObservableObject {
       let item = try FocusItem(title: title, details: details, subitems: subitems)
       try next.add(item)
       selectedItemID = item.id
+      onSelectPriority()
       return item.id
     }
   }
@@ -185,7 +211,7 @@ final class AppModel: ObservableObject {
       selectItem(id: id)
       return
     }
-    let undo = mutate(invalidatingArchiveUndo: false) { next in
+    mutate(invalidatingArchiveUndo: false, afterSaveAttempt: beginArchiveUndo) { next in
       guard let originalIndex = next.items.firstIndex(where: { $0.id == id }) else {
         throw Keep3State.MutationError.itemNotFound
       }
@@ -201,7 +227,6 @@ final class AppModel: ObservableObject {
         wasExpanded: wasExpanded
       )
     }
-    if let undo { beginArchiveUndo(undo) }
   }
 
   func undoArchive(operationID: UUID) {
@@ -228,6 +253,7 @@ final class AppModel: ObservableObject {
       return
     }
     clearArchiveUndo()
+    publishCalendarPriorities()
   }
 
   func removeArchivedItem(id: UUID) {
@@ -271,12 +297,14 @@ final class AppModel: ObservableObject {
       return
     }
     selectedItemID = id
+    onSelectPriority()
     actionMessage = nil
   }
 
   @discardableResult
   private func mutate<Result>(
     invalidatingArchiveUndo: Bool = true,
+    afterSaveAttempt: ((Result) -> Void)? = nil,
     _ change: (inout Keep3State) throws -> Result
   ) -> Result? {
     var next = state
@@ -295,11 +323,16 @@ final class AppModel: ObservableObject {
     state = next
     onStateChange?(next)
     save(next)
+    // Start the full undo interval after the write, including a failed attempt.
+    afterSaveAttempt?(result)
+    publishCalendarPriorities()
     return result
   }
 
   func retrySave() {
-    if canRetrySave { save(state) }
+    guard canRetrySave else { return }
+    save(state)
+    publishCalendarPriorities()
   }
 
   private func save(_ updatedState: Keep3State) {

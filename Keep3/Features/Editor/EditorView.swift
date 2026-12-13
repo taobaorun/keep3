@@ -130,6 +130,7 @@ struct EditorView: View {
     }
     .padding(.horizontal, 22)
     .padding(.bottom, 22)
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("editor.root")
   }
 

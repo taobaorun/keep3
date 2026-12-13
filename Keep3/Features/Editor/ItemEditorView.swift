@@ -5,7 +5,7 @@ struct ItemEditorView: View {
   let position: Int
   let scene: CardScene
   let unsaved: CardEdit?
-  let model: AppModel
+  @ObservedObject var model: AppModel
   let expanded: Bool
   let count: Int
   let dragHandle: CardDragHandle
@@ -89,7 +89,9 @@ struct ItemEditorView: View {
           get: { model.draft(for: item) },
           set: { model.updateDraft($0, for: item.id) }
         ),
-        message: unsaved?.message, accent: accent
+        message: unsaved?.message, accent: accent,
+        meetings: model.calendarMeetings.filter { $0.priority == item.id },
+        onUnlink: model.onUnlinkMeeting
       )
       .frame(width: editorWidth, height: max(0, size.height - 28), alignment: .topLeading)
       .padding(.horizontal, DetailsTextView.inset.width)
@@ -139,6 +141,8 @@ private struct CardContents: View {
   @Binding var draft: CardDraft
   let message: String?
   let accent: Color
+  let meetings: [CalendarLinkedMeeting]
+  let onUnlink: (Data) -> Void
   @FocusState private var focused: Field?
   @State private var addingNote = false
 
@@ -178,6 +182,26 @@ private struct CardContents: View {
       ScrollViewReader { scroll in
         ScrollView {
           VStack(alignment: .leading, spacing: 7) {
+            ForEach(meetings) { meeting in
+              HStack(spacing: 5) {
+                Label(meeting.label, systemImage: "calendar")
+                  .lineLimit(1)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                  onUnlink(meeting.id)
+                } label: {
+                  Image(systemName: "xmark.circle").frame(width: 24, height: 22)
+                }
+                .buttonStyle(.plain)
+                .help("解除本次日程关联")
+                .accessibilityLabel("解除关联，\(meeting.title)")
+                .accessibilityIdentifier("editor.unlinkMeeting")
+              }
+              .font(.caption.weight(.medium))
+              .foregroundStyle(accent)
+              .accessibilityElement(children: .contain)
+              .accessibilityIdentifier("editor.linkedMeeting")
+            }
             CardDetailsEditor(text: $draft.details, accent: accent)
               .padding(.horizontal, -DetailsTextView.inset.width)
 

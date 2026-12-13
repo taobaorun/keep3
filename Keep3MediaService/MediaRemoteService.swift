@@ -14,6 +14,12 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
   private var runtime: MediaRemoteRuntime?
   private var observerTokens: [NSObjectProtocol] = []
   private var pendingRefresh: DispatchWorkItem?
+  private var refreshSequence: UInt64 = 0
+  private var itemTimeout: DispatchWorkItem?
+  private struct Refresh {
+    let monitoring: UInt64
+    let sequence: UInt64
+  }
   private var pendingDormantUpgrade: DispatchWorkItem?
   private var pendingAvailabilityRecovery: DispatchWorkItem?
   private var availabilityRecoveryPolicy =
@@ -22,6 +28,7 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
   private var monitoringClientGeneration: UInt64?
   private var snapshots = MediaRemoteSnapshotEncoder()
   private var currentClient: AnyObject?
+  private var source = MediaPlaybackSource.automatic
   // Learned only from MediaRemote sessions that expose playback control.
   // Keeping this across monitoring restarts lets a known player recover dormant.
   private var discoveredPlayerBundleIdentifiers: Set<String> = []
@@ -70,12 +77,15 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
   func startMonitoring(
     runningApplications: NSArray,
     frontmostBundleIdentifier: String?,
+    source: String,
     reply: @escaping @Sendable (Bool) -> Void
   ) {
     let context = WorkspaceContext(
       runningApplications: runningApplications, frontmostBundleIdentifier: frontmostBundleIdentifier
     )
-    guard let clientGeneration = currentClientGeneration() else {
+    guard let source = MediaPlaybackSource(rawValue: source),
+      let clientGeneration = currentClientGeneration()
+    else {
       reply(false)
       return
     }
@@ -88,6 +98,7 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
       }
       self.stopMonitoringOnQueue()
       self.workspace = context
+      self.source = source
       guard let runtime = MediaRemoteRuntime() else {
         reply(false)
         return
@@ -136,48 +147,150 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
     _ action: String,
     sessionID: String,
     capabilityRevision: NSNumber,
+    contentRevision: NSNumber,
+    requiresClient: Bool,
     value: NSNumber?,
     reply: @escaping @Sendable (Bool) -> Void
   ) {
     guard let clientGeneration = currentClientGeneration(),
       let command = MediaRemoteCommandName(rawValue: action),
-      let revision = capabilityRevision.exactUInt64
+      let revision = capabilityRevision.exactUInt64,
+      let content = contentRevision.exactUInt64
     else {
       reply(false)
       return
     }
+    let target = MediaCommandTarget(
+      sessionID: sessionID, capabilityRevision: revision, contentRevision: content,
+      requiresClient: requiresClient)
+    // Leave time for the native acknowledgment before the app times out.
+    let deadline = DispatchTime.now() + .seconds(1)
     queue.async { [weak self] in
       guard let self, let runtime = self.runtime,
         self.monitoringClientGeneration == clientGeneration, self.acceptsClient(clientGeneration),
-        self.snapshots.currentSessionID == sessionID,
-        self.snapshots.currentCapabilityRevision == revision,
-        self.snapshots.currentCapabilities.contains(command.requiredCapability)
+        self.snapshots.accepts(
+          target, source: self.source, applications: self.workspace.applications)
       else {
         reply(false)
         return
       }
       let generation = self.monitoringGeneration
-      let shouldUpgradeDormantPlayer =
-        command == .togglePlayPause
-        && !self.snapshots.hasMetadata
-      runtime.send(
-        command: command,
-        value: value,
-        to: self.currentClient,
-        on: self.queue
-      ) { [weak self] accepted in
-        guard let self,
-          self.isCurrent(runtime: runtime, generation: generation),
-          self.snapshots.currentSessionID == sessionID,
-          self.snapshots.currentCapabilityRevision == revision
-        else {
+      let registered = self.currentClient != nil
+      self.resolveCommandPlayer(runtime: runtime, command: command) {
+        [weak self] identity, information, client, liveTransport in
+        guard let self, self.isCurrent(runtime: runtime, generation: generation) else {
           reply(false)
           return
         }
-        if accepted, shouldUpgradeDormantPlayer {
-          self.scheduleDormantUpgrade(generation: generation)
+        guard DispatchTime.now() < deadline, registered == (self.currentClient != nil),
+          self.source.bundleIdentifier == nil || registered,
+          self.snapshots.accepts(
+            target, source: self.source, applications: self.workspace.applications),
+          let route = self.snapshots.route(
+            for: target, player: identity, information: information, useSystemSeek: command == .seek
+          ),
+          route == .system || client != nil,
+          !command.isItemAction || route == .client
+        else {
+          self.scheduleRefresh(generation: generation)
+          reply(false)
+          return
         }
-        reply(accepted)
+        let dispatch: MediaRemoteDispatch?
+        if command.isItemAction {
+          dispatch = self.snapshots.itemDispatch(
+            action: command, value: value, target: target,
+            bundleID: client.flatMap { runtime.bundleIdentifier(for: $0) },
+            pid: client.flatMap { runtime.processIdentifier(for: $0) },
+            information: information, liveTransport: liveTransport)
+        } else {
+          dispatch = MediaRemoteDispatch(
+            action: command, value: value, transport: self.snapshots.currentTransport,
+            duration: self.snapshots.currentDuration)
+        }
+        guard let dispatch else {
+          self.scheduleRefresh(generation: generation)
+          reply(false)
+          return
+        }
+        let shouldUpgradeDormantPlayer = command == .togglePlayPause && !self.snapshots.hasMetadata
+        runtime.send(dispatch, to: route == .client ? client : nil, on: self.queue) {
+          [weak self] accepted in
+          // Track changes may already have published new content before the reply.
+          guard let self, self.isCurrent(runtime: runtime, generation: generation),
+            self.snapshots.currentSessionID == target.sessionID,
+            self.snapshots.currentCapabilityRevision == target.capabilityRevision
+          else {
+            reply(false)
+            return
+          }
+          if accepted, shouldUpgradeDormantPlayer {
+            self.scheduleDormantUpgrade(generation: generation)
+          } else if accepted {
+            self.scheduleRefresh(generation: generation)
+          }
+          reply(accepted)
+        }
+      }
+    }
+  }
+
+  private func resolveCommandPlayer(
+    runtime: MediaRemoteRuntime, command: MediaRemoteCommandName,
+    completion: @escaping (
+      MediaRemotePlayerIdentity, NSDictionary?, AnyObject?, MediaRemoteTransport?
+    ) -> Void
+  ) {
+    let queue = self.queue
+    if let client = currentClient {
+      let resolveMissingTitle = source.bundleIdentifier != nil || snapshots.hasMetadata
+      let readItem: (MediaRemoteTransport?) -> Void = { transport in
+        let finish: (NSDictionary?) -> Void = { information in
+          completion(runtime.registeredIdentity(for: client), information, client, transport)
+        }
+        runtime.getNowPlayingInfo(for: client, on: queue) { information in
+          if resolveMissingTitle, information?["kMRMediaRemoteNowPlayingInfoTitle"] == nil {
+            runtime.getNowPlayingInfoForResolvedPlayer(for: client, on: queue) { resolved in
+              finish(resolved ?? information)
+            }
+          } else {
+            finish(information)
+          }
+        }
+      }
+      if command.isItemAction {
+        runtime.getSupportedCapabilities(for: client, on: queue) { transport in
+          if transport.capabilities.contains(command.requiredCapability)
+            || transport.disabledCommands.contains(command.commandValue)
+          {
+            readItem(transport)
+          } else {
+            runtime.getSupportedCapabilitiesForResolvedPlayer(for: client, on: queue) {
+              readItem($0)
+            }
+          }
+        }
+      } else {
+        readItem(nil)
+      }
+      return
+    }
+
+    // An active player can switch during the notification debounce or artwork
+    // fetch. Re-read the selected client, item and PID on the service queue.
+    runtime.getNowPlayingClient(on: queue) { client in
+      let readItem: (MediaRemoteTransport?) -> Void = { transport in
+        runtime.getNowPlayingInfo(on: queue) { information in
+          runtime.getApplicationPID(on: queue) { pid in
+            completion(
+              runtime.systemIdentity(pid: pid, client: client), information, client, transport)
+          }
+        }
+      }
+      if command.isItemAction {
+        runtime.getSupportedCapabilities(on: queue) { readItem($0) }
+      } else {
+        readItem(nil)
       }
     }
   }
@@ -187,6 +300,8 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
       "kMRMediaRemoteNowPlayingInfoDidChangeNotification",
       "kMRMediaRemoteNowPlayingApplicationDidChangeNotification",
       "kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification",
+      "kMRMediaRemoteSupportedCommandsDidChangeNotification",
+      "kMRMediaRemoteAudioFormatContentInfoDidChange",
     ]
     observerTokens = names.map { name in
       NotificationCenter.default.addObserver(
@@ -252,7 +367,9 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
     }
     let hasDiscoveredPlayerRunning =
       workspace.applications.contains {
-        discoveredPlayerBundleIdentifiers.contains($0.bundleIdentifier)
+        source.accepts($0.bundleIdentifier)
+          && (source.bundleIdentifier != nil
+            || discoveredPlayerBundleIdentifiers.contains($0.bundleIdentifier))
       }
     guard
       let delay = availabilityRecoveryPolicy.nextRetryDelay(
@@ -272,12 +389,21 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
     queue.asyncAfter(deadline: .now() + delay, execute: work)
   }
 
-  private func refresh(generation: UInt64) {
-    guard generation == monitoringGeneration, let runtime else {
-      publishUnavailable(generation: generation)
+  private func refresh(generation monitoring: UInt64) {
+    guard isMonitoring(monitoring), let runtime else { return }
+    // Workspace changes, player notifications and command acknowledgments can
+    // overlap within one subscription. Only the latest refresh may publish.
+    cancelItemRequest()
+    refreshSequence &+= 1
+    let generation = Refresh(monitoring: monitoring, sequence: refreshSequence)
+    if source.bundleIdentifier != nil {
+      guard workspace.applications.contains(where: { source.accepts($0.bundleIdentifier) }) else {
+        publishUnavailable(generation: generation)
+        return
+      }
+      refreshInactiveClient(runtime: runtime, generation: generation)
       return
     }
-
     runtime.getNowPlayingInfo(on: queue) { [weak self] information in
       guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
       guard let information, information.count > 0 else {
@@ -292,7 +418,7 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
   }
 
   private func resolveActivePlayer(
-    _ information: NSDictionary, runtime: MediaRemoteRuntime, generation: UInt64
+    _ information: NSDictionary, runtime: MediaRemoteRuntime, generation: Refresh
   ) {
     runtime.getIsPlaying(on: queue) { [weak self] isPlaying in
       guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
@@ -303,18 +429,26 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
           self.refreshInactiveClient(runtime: runtime, generation: generation)
           return
         }
-        runtime.getSupportedCapabilities(on: self.queue) { [weak self] capabilities in
+        runtime.getSupportedCapabilities(on: self.queue) { [weak self] transport in
           guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
-          guard capabilities.contains(.playPause) else {
+          guard transport.capabilities.contains(.playPause) else {
             self.refreshInactiveClient(runtime: runtime, generation: generation)
             return
           }
-          self.publish(
-            information: information,
-            playbackState: isPlaying ? .playing : .paused,
-            application: application, capabilities: capabilities,
-            selectedClient: nil, generation: generation
-          )
+          runtime.getNowPlayingClient(on: self.queue) { [weak self] client in
+            guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
+            let identity = runtime.systemIdentity(pid: pid, client: client)
+            guard identity.matches(application) else {
+              self.refreshInactiveClient(runtime: runtime, generation: generation)
+              return
+            }
+            var controls = transport
+            if identity.systemOnly { controls.removeItemActions() }
+            self.publish(
+              information: information, playbackState: isPlaying ? .playing : .paused,
+              application: application, transport: controls, selectedClient: nil,
+              generation: generation)
+          }
         }
       }
     }
@@ -322,8 +456,12 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
 
   private func refreshInactiveClient(
     runtime: MediaRemoteRuntime,
-    generation: UInt64
+    generation: Refresh
   ) {
+    if source == .system {
+      publishUnavailable(generation: generation)
+      return
+    }
     runtime.getNowPlayingClient(on: queue) { [weak self] systemSelectedClient in
       guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
       runtime.getNowPlayingClients(on: self.queue) { [weak self] discovered in
@@ -346,13 +484,15 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
     in clients: [AnyObject],
     at index: Int,
     runtime: MediaRemoteRuntime,
-    generation: UInt64
+    generation: Refresh
   ) {
     // Skip non-running clients without recursing for each entry in the discovery list.
     for position in index..<clients.count {
       let client = clients[position]
-      guard let bundleID = runtime.bundleIdentifier(for: client),
-        let application = workspace.applications.first(where: { $0.bundleIdentifier == bundleID })
+      guard
+        let application = runtime.registeredIdentity(for: client)
+          .application(in: workspace.applications),
+        source.accepts(application.bundleIdentifier)
       else { continue }
       checkInactiveClient(
         client, application: application, runtime: runtime, generation: generation
@@ -364,20 +504,21 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
       }
       return
     }
-    resolveDormantPlayer(runtime: runtime, generation: generation)
+    resolveDormantPlayer(
+      runtime: runtime, generation: generation, registered: clients.map(runtime.registeredIdentity))
   }
 
   private func checkInactiveClient(
     _ client: AnyObject, application: MediaRemoteRunningApplication,
-    runtime: MediaRemoteRuntime, generation: UInt64,
+    runtime: MediaRemoteRuntime, generation: Refresh,
     onUnsupported: @escaping () -> Void
   ) {
     runtime.getSupportedCapabilities(
       for: client,
       on: queue
-    ) { [weak self] capabilities in
+    ) { [weak self] transport in
       guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
-      guard capabilities.contains(.playPause) else {
+      guard transport.capabilities.contains(.playPause) else {
         onUnsupported()
         return
       }
@@ -385,34 +526,45 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
       runtime.getNowPlayingInfo(for: client, on: self.queue) {
         [weak self] information in
         guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
-        let information = information ?? [:]
-        self.publish(
-          information: information,
-          playbackState: Self.playbackState(in: information),
-          application: application,
-          capabilities: capabilities,
-          selectedClient: client,
-          generation: generation
-        )
+        let deliver: (NSDictionary?) -> Void = { [weak self] candidate in
+          guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
+          let info = candidate ?? information ?? [:]
+          self.publish(
+            information: info, playbackState: Self.playbackState(in: info),
+            application: application, transport: transport, selectedClient: client,
+            generation: generation)
+        }
+        // Some players publish only to their resolved player path.
+        if self.source.bundleIdentifier != nil,
+          information?["kMRMediaRemoteNowPlayingInfoTitle"] == nil
+        {
+          runtime.getNowPlayingInfoForResolvedPlayer(
+            for: client, on: self.queue, completion: deliver)
+        } else {
+          deliver(information)
+        }
       }
     }
   }
 
   private func resolveDormantPlayer(
     runtime: MediaRemoteRuntime,
-    generation: UInt64
+    generation: Refresh, registered: [MediaRemotePlayerIdentity]
   ) {
     guard
       let selected = MediaRemoteDormantPlayerPolicy.select(
-        from: workspace.applications,
-        discoveredBundleIdentifiers: discoveredPlayerBundleIdentifiers,
+        from: workspace.applications.filter { source.accepts($0.bundleIdentifier) },
+        discoveredBundleIdentifiers: source.bundleIdentifier.map { [$0] }
+          ?? discoveredPlayerBundleIdentifiers,
         frontmostBundleIdentifier: workspace.frontmostBundleIdentifier,
-        previouslySelectedBundleIdentifier: snapshots.currentSourceBundleIdentifier
+        previouslySelectedBundleIdentifier: snapshots.currentSourceBundleIdentifier,
+        registeredClients: registered
       ),
       let client = runtime.createClient(
         processIdentifier: selected.processIdentifier,
         bundleIdentifier: selected.bundleIdentifier
-      )
+      ),
+      runtime.registeredIdentity(for: client).matches(selected)
     else {
       publishUnavailable(generation: generation)
       return
@@ -422,47 +574,25 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
       [weak self] information in
       guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
       let information = information ?? [:]
-      self.loadDormantArtwork(
-        for: client, information: information, runtime: runtime, generation: generation
-      ) { [weak self] resolved in
+      runtime.getSupportedCapabilitiesForResolvedPlayer(for: client, on: self.queue) {
+        [weak self] transport in
         guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
-        runtime.getSupportedCapabilitiesForResolvedPlayer(for: client, on: self.queue) {
-          [weak self] capabilities in
-          guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
-          self.publish(
-            information: resolved,
-            playbackState: Self.playbackState(in: resolved),
-            application: selected,
-            capabilities: MediaRemoteDormantPlayerPolicy.resolvedCapabilities(
-              reported: capabilities),
-            selectedClient: client, generation: generation
-          )
+        var transport = transport
+        if self.source == .automatic,
+          !transport.disabledCommands.contains(MediaRemoteCommandName.togglePlayPause.commandValue)
+        {
+          transport.capabilities = MediaRemoteDormantPlayerPolicy.resolvedCapabilities(
+            reported: transport.capabilities)
         }
+        guard transport.capabilities.contains(.playPause) else {
+          self.publishUnavailable(generation: generation)
+          return
+        }
+        self.publish(
+          information: information, playbackState: Self.playbackState(in: information),
+          application: selected, transport: transport, selectedClient: client,
+          generation: generation, includeArtwork: true)
       }
-    }
-  }
-
-  private func loadDormantArtwork(
-    for client: AnyObject, information: NSDictionary,
-    runtime: MediaRemoteRuntime, generation: UInt64,
-    completion: @escaping (NSDictionary) -> Void
-  ) {
-    guard information.count > 0 else {
-      completion(information)
-      return
-    }
-    runtime.getNowPlayingArtworkForResolvedPlayer(for: client, on: queue) { [weak self] artwork in
-      guard let self, self.isCurrent(runtime: runtime, generation: generation) else { return }
-      guard let artwork else {
-        completion(information)
-        return
-      }
-      let enriched = NSMutableDictionary(dictionary: information)
-      enriched["kMRMediaRemoteNowPlayingInfoArtworkData"] = artwork.data
-      if let mimeType = artwork.mimeType {
-        enriched["kMRMediaRemoteNowPlayingInfoArtworkMIMEType"] = mimeType
-      }
-      completion(enriched)
     }
   }
 
@@ -477,18 +607,83 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
     information: NSDictionary,
     playbackState: MediaPlaybackState,
     application: MediaRemoteRunningApplication?,
-    capabilities: Set<MediaCapability>,
+    transport: MediaRemoteTransport,
     selectedClient: AnyObject?,
-    generation: UInt64
+    generation: Refresh,
+    includeArtwork: Bool = false
   ) {
-    guard isMonitoring(generation) else { return }
+    guard isMonitoring(generation), source.accepts(application?.bundleIdentifier) else { return }
+    let sampledAt = Date()
+    var sentBaseline = false
+    let publishItem: (MediaRemoteRuntime.ResolvedItem?) -> Void = { [weak self] item in
+      guard let self, self.isMonitoring(generation) else { return }
+      self.cancelItemRequest()
+      if let selectedClient {
+        guard let application,
+          self.runtime?.registeredIdentity(for: selectedClient)
+            .application(in: self.workspace.applications) == application
+        else {
+          self.publishUnavailable(generation: generation)
+          return
+        }
+      }
+      if sentBaseline, item?.hasDisplayUpdates != true { return }
+      var info = information
+      if let artwork = item?.artwork, item?.details?.matches(information) != false {
+        let enriched = NSMutableDictionary(dictionary: information)
+        enriched["kMRMediaRemoteNowPlayingInfoArtworkData"] = artwork.data
+        if let mimeType = artwork.mimeType {
+          enriched["kMRMediaRemoteNowPlayingInfoArtworkMIMEType"] = mimeType
+        }
+        info = enriched
+      }
+      self.deliver(
+        information: info, playbackState: playbackState, application: application,
+        transport: transport, selectedClient: selectedClient, generation: generation,
+        sampledAt: sampledAt, details: item?.details)
+    }
+
+    guard let runtime, let application,
+      information["kMRMediaRemoteNowPlayingInfoTitle"] is String
+        || (includeArtwork && information.count > 0),
+      let client = selectedClient
+        ?? runtime.createClient(
+          processIdentifier: application.processIdentifier,
+          bundleIdentifier: application.bundleIdentifier)
+    else {
+      publishItem(nil)
+      return
+    }
+    // Limit the delay to less than one refresh interval. A late result may still
+    // enrich this very same sample until the next refresh begins.
+    let timeout = DispatchWorkItem {
+      publishItem(nil)
+      sentBaseline = true
+    }
+    itemTimeout = timeout
+    queue.asyncAfter(deadline: .now() + 0.075, execute: timeout)
+    runtime.getNowPlayingItem(
+      for: client, includeArtwork: includeArtwork, on: queue, completion: publishItem)
+  }
+
+  private func cancelItemRequest() {
+    itemTimeout?.cancel()
+    itemTimeout = nil
+  }
+
+  private func deliver(
+    information: NSDictionary, playbackState: MediaPlaybackState,
+    application: MediaRemoteRunningApplication?, transport: MediaRemoteTransport,
+    selectedClient: AnyObject?, generation: Refresh, sampledAt: Date, details: MediaItemDetails?
+  ) {
     pendingAvailabilityRecovery?.cancel()
     pendingAvailabilityRecovery = nil
     availabilityRecoveryPolicy.reset()
     guard
       let snapshot = snapshots.snapshot(
         information: information, playbackState: playbackState,
-        application: application, capabilities: capabilities
+        application: application, transport: transport,
+        details: details, sampledAt: sampledAt
       )
     else {
       publishUnavailable(generation: generation)
@@ -500,23 +695,25 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
     }
     currentClient = selectedClient
     if let bundleIdentifier = snapshots.currentSourceBundleIdentifier,
-      capabilities.contains(.playPause)
+      transport.capabilities.contains(.playPause)
     {
       discoveredPlayerBundleIdentifiers.insert(bundleIdentifier)
     }
     client?.mediaRemoteDidUpdate(snapshot)
   }
 
-  private func publishUnavailable(generation: UInt64) {
+  private func publishUnavailable(generation: Refresh) {
     guard isMonitoring(generation) else { return }
+    cancelItemRequest()
     currentClient = nil
     let snapshot = snapshots.unavailable()
     client?.mediaRemoteDidUpdate(snapshot)
-    scheduleAvailabilityRecovery(generation: generation)
+    scheduleAvailabilityRecovery(generation: generation.monitoring)
   }
 
   private func stopMonitoringOnQueue() {
     monitoringGeneration &+= 1
+    cancelItemRequest()
     pendingRefresh?.cancel()
     pendingRefresh = nil
     pendingDormantUpgrade?.cancel()
@@ -532,6 +729,14 @@ final class MediaRemoteService: NSObject, MediaRemoteServiceProtocol,
     currentClient = nil
     snapshots.resetMonitoring()
     workspace = WorkspaceContext()
+  }
+
+  private func isCurrent(runtime: MediaRemoteRuntime, generation: Refresh) -> Bool {
+    self.runtime === runtime && isMonitoring(generation)
+  }
+
+  private func isMonitoring(_ generation: Refresh) -> Bool {
+    generation.sequence == refreshSequence && isMonitoring(generation.monitoring)
   }
 
   private func isCurrent(

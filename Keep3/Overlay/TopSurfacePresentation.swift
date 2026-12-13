@@ -57,6 +57,9 @@ enum MediaSurfaceAction: Equatable, Sendable {
   case togglePlayPause
   case next
   case seek(to: TimeInterval)
+  case setPlaybackRate(Double)
+  case skipForward(by: TimeInterval)
+  case skipBackward(by: TimeInterval)
   case hideSource
   case favorite
   case shuffle
@@ -72,6 +75,8 @@ struct MediaSurfaceAppearance: Equatable, Sendable {
   let showsMediaTitleExtras: Bool
   let secondaryAction: MediaSecondaryAction
   let backgroundOpacity: Double
+  var scrollsLongTitles = true
+  var focusesBrowserPlaybackTab = false
 
   static let standard = MediaSurfaceAppearance(
     artworkTreatment: .artwork,
@@ -148,6 +153,7 @@ struct MediaSurfacePayload: Equatable, Sendable {
 struct CalendarSurfacePayload: Equatable, Sendable {
   let state: CalendarSessionState
   let level: SurfaceLevel
+  let agenda: CalendarAgendaSnapshot
   let revision: UInt64
   let isHovered: Bool
   let navigationContext: SurfaceNavigationContext
@@ -157,10 +163,12 @@ struct CalendarSurfacePayload: Equatable, Sendable {
     level: SurfaceLevel,
     revision: UInt64,
     isHovered: Bool = false,
-    navigationContext: SurfaceNavigationContext? = nil
+    navigationContext: SurfaceNavigationContext? = nil,
+    agenda: CalendarAgendaSnapshot = .init()
   ) {
     self.state = state
     self.level = level
+    self.agenda = agenda
     self.revision = revision
     self.isHovered = isHovered
     self.navigationContext = navigationContext ?? .isolated(.calendar)
