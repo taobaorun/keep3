@@ -375,6 +375,71 @@ final class TopSurfacePanelTests: XCTestCase {
     XCTAssertTrue(path.contains(CGPoint(x: 10, y: 16)))
   }
 
+  func testNotchShouldersDoNotCutIntoVerticalSides() {
+    let shape = TopSurfaceShape(
+      presentationStyle: .notchAttached(notchSize: CGSize(width: 185, height: 32)),
+      isExpanded: true
+    )
+    let rect = CGRect(x: 100.25, y: 0, width: 384, height: 184)
+    let path = shape.path(in: rect)
+    let left = rect.minX + shape.shoulder + 0.25
+    let right = rect.maxX - shape.shoulder - 0.25
+
+    for depth in 1...Int(shape.shoulder) {
+      let y = rect.minY + CGFloat(depth)
+      XCTAssertTrue(path.contains(CGPoint(x: left, y: y)), "Left shoulder cuts in at \(depth) pt")
+      XCTAssertTrue(path.contains(CGPoint(x: right, y: y)), "Right shoulder cuts in at \(depth) pt")
+    }
+  }
+
+  func testNotchShouldersStayMirroredThroughoutOpeningAndQuickPeek() throws {
+    let style = TopSurfacePresentationStyle.notchAttached(notchSize: CGSize(width: 185, height: 32))
+    let expanded = TopSurfaceShape(presentationStyle: style, isExpanded: true)
+    for preview in [false, true] {
+      let start = TopSurfaceShape(
+        presentationStyle: style, isExpanded: false, isQuickPeek: preview)
+      for step in 0...16 {
+        let progress = CGFloat(step) / 16
+        var section = start
+        var delta = expanded.animatableData - start.animatableData
+        delta.scale(by: progress)
+        section.animatableData += delta
+        let initialHeight: CGFloat = preview ? 64 : 32
+        let width = 273 + progress * (384 - 273)
+        let rect = CGRect(
+          x: 293.25 - width / 2, y: 0.5, width: width,
+          height: initialHeight + progress * (175 - initialHeight))
+        // Rasterize the actual path around a pixel-aligned axis. A bounding
+        // box cannot detect a curve turning back into one vertical wall.
+        let scale: CGFloat = 4
+        let columns = 2 * Int(ceil(width * scale / 2))
+        let rows = Int(ceil(section.shoulder * scale)) + 2
+        let image = try XCTUnwrap(
+          CGContext(
+            data: nil, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        image.setFillColor(gray: 0, alpha: 1)
+        image.fill(CGRect(x: 0, y: 0, width: columns, height: rows))
+        image.translateBy(x: CGFloat(columns) / 2, y: 0)
+        image.scaleBy(x: scale, y: scale)
+        image.translateBy(x: -rect.midX, y: -rect.minY)
+        image.addPath(section.path(in: rect).cgPath)
+        image.setFillColor(gray: 1, alpha: 1)
+        image.fillPath()
+        let pixels = try XCTUnwrap(image.data).assumingMemoryBound(to: UInt8.self)
+        var worst = 0
+        for row in 0..<rows {
+          let line = pixels.advanced(by: row * image.bytesPerRow)
+          let range = 0..<(columns / 2)
+          let left = try XCTUnwrap(range.first { line[$0] >= 128 })
+          let right = try XCTUnwrap(range.first { line[columns - 1 - $0] >= 128 })
+          worst = max(worst, abs(left - right))
+        }
+        XCTAssertLessThanOrEqual(worst, 1, "4x raster, step \(step), quick peek \(preview)")
+      }
+    }
+  }
+
   func testFocusTitleCardBackingOnlyAppearsForNotchedCardFold() {
     let notched = TopSurfacePresentationStyle.notchAttached(
       notchSize: CGSize(width: 185, height: 32)

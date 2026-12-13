@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Keep3 · 正在播放",
+  "description": "点按 Keep3 封面时，返回当前唯一正在发声的普通标签。不读取网页地址或历史记录。",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAq0FnXJJKgfUN8iJ64lPn6HX5uzbTJJHg4eDUbNYHWmceENAOS46j+gLWPbMCaMZjOX6ZKF0Q69zhl8tN3rr06i3rn6v9EGppRUZRsGmqzSgcCvu1Ett+VW7BGe/JRv6wcs8YGNecSL2Bf1+ajKLbA1Smmihj4ROc+7bym6a1jGwFw0M3EwdLi5PCCBWc/WaNOX2ydP9gIJITgdnsZfMneaAWiP+73nkdpDF8OrbEQlExeaaLRoDpuCd/nIvXfijye80WUWdFV+zrExH8oCzjgJx4w94kZG23pElAg7ZnIZyvXA+wpRCauchE/4tIU3gAyx44qX0+JPSXe8CHtNLbTwIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "incognito": "not_allowed",
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "重新连接 Keep3"
+  }
+}

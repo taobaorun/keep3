@@ -41,6 +41,17 @@ struct MediaPlayerApplicationActivator {
 }
 
 @main
+enum Keep3Entry {
+  @MainActor
+  static func main() {
+    if PlayingTabBridge.isCompanion(CommandLine.arguments) {
+      PlayingTabBridge.serve()
+    } else {
+      Keep3App.main()
+    }
+  }
+}
+
 struct Keep3App: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
@@ -117,11 +128,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var isSurfaceAvailable = true
   private var activeMediaEpoch: UInt64?
   private var currentMediaSnapshot: MediaSessionSnapshot?
+  private var subscribedMediaSource: MediaPlaybackSource?
+  private var browserFocusTask: Task<Void, Never>?
+  private let mediaPauseTimer = MediaPauseTimer()
   private var mediaLifecycleGeneration: UInt64 = 0
   private var isMediaSubscriptionStarting = false
   private var mediaApplicationLifecycleTask: Task<Void, Never>?
   private let mediaLifecycleQueue = SerialMediaLifecycleQueue()
   private var surfaceGestureRecognizer = SurfaceGestureRecognizer()
+  private lazy var timeline: IslandTimeline = IslandTimeline { [weak self] in
+    guard let self else { return }
+    self.renderSelectedSurface()
+    guard self.timeline.notice == nil else { return }
+    self.reconcilePointerAfterNotice()
+    if let priority = self.timeline.takeDeferredMeeting() {
+      self.returnAfterMeeting(to: priority)
+    }
+  }
+  private var expandedChoice: ExpandedSurfaceChoice?
+  private var calendarPlan = CalendarAlertPlan()
+  private let journey = IslandJourney()
+  private let forecast = IslandForecastSource()
+  private var calendarRefresh: Task<Void, Never>?
+  private var calendarDelivery: Task<Void, Never>?
+  private var calendarReturn: Task<Void, Never>?
+  private var hoveredWing = false
+  private var topEdgeDeadline = ContinuousClock.now
+  private var hoverExit: Task<Void, Never>?
+  private var lastHaptic = ContinuousClock.now - .seconds(1)
+  private var islandVisibility = IslandVisibility.clear
+  private var islandRender = IslandRenderOptions()
+  private var activeProfile: IslandFocusProfile? {
+    let state = monitoringLock && isScreenLocked ? systemMonitor.state : systemState
+    return state.focused ? state.focusProfile : nil
+  }
+  private var prioritizesWork: Bool {
+    guard let activeProfile else { return false }
+    return preferences.island.options.rule(for: activeProfile).prioritizeFocus
+  }
+  private var islandOptions: IslandOptions {
+    preferences.island.options.resolved(for: activeProfile)
+  }
+  private let chimePlayer = IslandChimePlayer()
+  private var deviceExample: IslandHeadset?
+  private var exampleFinish: IslandHeadphoneFinish?
+  private let systemMonitor = IslandSystemMonitor()
+  private let spectrum = PlayerSpectrum()
+  private var systemState = IslandSystemState()
+  private var environmentRefresh: Task<Void, Never>?
+  private var visibilityScan: Task<Void, Never>?
+  private var liveSourcesEnabled: Bool {
+    let environment = ProcessInfo.processInfo.environment
+    return environment["KEEP3_UI_TEST_STATE_PATH"] == nil
+      && environment["XCTestConfigurationFilePath"] == nil
+  }
+  private var isScreenLocked: Bool { lockPresenter.isLocked }
+  private let lockPresenter = IslandLockPresenter()
+  private let lockAudio = IslandLockAudio()
+  private var lockMediaSource: IslandLockMediaSource?
+  private var lockMediaSnapshot: MediaSessionSnapshot?
+  private lazy var lockTransport = IslandLockTransport(sender: mediaAdapter)
+  private var monitoringLock = false
+  private var isRenderingSurface = false
+  private var needsRender = false
   private var isMediaOwningSurface = false
   private var sourceFocusPayload: FocusSurfacePayload?
   private var sourceMediaPayload: MediaSurfacePayload?
@@ -195,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
   private lazy var calendarSessionCoordinator = CalendarSessionCoordinator(
     provider: AppDelegate.makeCalendarProvider(),
+    linkDefaults: liveSourcesEnabled ? UserDefaults.standard : nil,
     onStateChange: { [weak self] state in
       self?.handleCalendarState(state)
     }
@@ -223,6 +293,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let backgroundLaunch = Self.isBackgroundLaunch(NSAppleEventManager.shared().currentAppleEvent)
+    islandRender.preferences = islandOptions
+    preferences.island.onChange = { [weak self] old, new in self?.applyIslandOptions(old, new) }
+    preferences.island.onPreview = { [weak self] notice in
+      guard let self, self.isSurfaceAvailable, !self.isScreenLocked else { return }
+      self.topSurfaceController.endKeyboardNavigation()
+      self.deviceExample = nil
+      self.exampleFinish = nil
+      if notice.isAdjustment { self.islandRender.adjustmentEvent &+= 1 }
+      self.timeline.present(notice, options: self.islandOptions)
+    }
+    preferences.island.onPreviewDevice = { [weak self] kind, finish in
+      guard let self, self.isSurfaceAvailable, !self.isScreenLocked else { return }
+      self.topSurfaceController.endKeyboardNavigation()
+      self.deviceExample = .example(kind)
+      self.exampleFinish = finish
+      self.timeline.present(.connected(kind.example), options: self.islandOptions)
+    }
+    preferences.island.onPreviewChime = { [weak self] cue in
+      guard let self, self.liveSourcesEnabled, !self.isScreenLocked else { return }
+      self.lockAudio.stop()
+      self.chimePlayer.play(cue, preview: true)
+    }
+    preferences.island.onRetryWeather = { [weak self] in
+      guard let self, self.liveSourcesEnabled, !self.isScreenLocked else { return }
+      self.forecast.stop()
+      self.forecast.configure(self.islandOptions)
+    }
+    spectrum.onUpdate = { [weak self] meter, status in
+      guard let self else { return }
+      if self.preferences.island.audioStatus != status {
+        self.preferences.island.audioStatus = status
+      }
+      if self.islandRender.meter != meter {
+        self.islandRender.meter = meter
+        self.renderSelectedSurface()
+      }
+    }
+    journey.onUpdate = { [weak self] message in
+      self?.preferences.island.routeStatus = message
+      self?.updateCalendarActivity()
+    }
+    lockPresenter.canShowNearbyWeather = { [weak self] in self?.forecast.canShowNearby == true }
+    forecast.onRevoke = { [weak self] in
+      self?.lockPresenter.removeWeather()
+    }
+    forecast.onUpdate = { [weak self] text, status in
+      self?.preferences.island.weatherStatus = status
+      self?.islandRender.weather = text
+      self?.renderSelectedSurface()
+    }
+    lockPresenter.options = { [weak self] in self?.islandOptions ?? .init() }
+    lockPresenter.capture = { [weak self] in self?.makeLockSummary() }
+    lockPresenter.onStatus = { [weak self] message in self?.preferences.island.lockStatus = message
+    }
+    lockPresenter.onLockChanged = { [weak self] locked in self?.updateLock(locked) }
+    lockPresenter.onPresentationChanged = { [weak self] active in self?.monitorLock(active) }
+    lockPresenter.onControl = { [weak self] request in self?.handleLockControl(request) }
+    lockPresenter.onPreviewChanged = { [weak self] in self?.renderSelectedSurface() }
+    lockPresenter.onTransition = { [weak self] cue in self?.handleLockTransition(cue) }
+    preferences.island.onPreviewLockSound = { [weak self] cue in
+      guard let self, self.liveSourcesEnabled, !self.isScreenLocked else { return }
+      self.chimePlayer.stop()
+      self.lockAudio.play(cue)
+    }
+    if liveSourcesEnabled { lockPresenter.start() }
+    preferences.island.onPreviewLock = { [weak self] in self?.previewLock() }
+    configureSystemSources()
     displayLifecycleObserver.start()
     workspaceApplicationObserver.start()
     calendarStoreObserver = NotificationCenter.default.addObserver(
@@ -231,13 +368,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       queue: .main
     ) { [weak self] _ in
       MainActor.assumeIsolated {
-        guard let self, self.isSurfaceAvailable,
+        guard let self, self.isSurfaceAvailable, !self.isScreenLocked,
           self.calendarPreferences.isEnabled
         else {
           return
         }
-        self.calendarSessionCoordinator.refresh()
+        self.calendarSessionCoordinator.refresh(storeChanged: true)
       }
+    }
+    calendarSessionCoordinator.onAgendaChange = { [weak self] in
+      guard let self else { return }
+      self.updateLinkedMeetings()
+      self.renderSelectedSurface()
+    }
+    calendarSessionCoordinator.onReturnToPriority = { [weak self] id in
+      self?.returnAfterMeeting(to: id)
+    }
+    appModel.onSelectPriority = { [weak self] in
+      self?.cancelPendingMeetingReturns()
+    }
+    appModel.onUnlinkMeeting = { [weak self] id in
+      self?.calendarSessionCoordinator.unlinkMeeting(id)
     }
     preferences.onChange = { [weak self] in
       self?.applyPreferences()
@@ -248,6 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     calendarPreferences.onChange = { [weak self] in
       self?.applyCalendarPreferences()
     }
+    calendarSessionCoordinator.bindPriorities(to: appModel)
     appModel.onStateChange = { [weak self] state in
       self?.update(state)
     }
@@ -263,6 +415,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let firstCard = preferences.shouldOpenFirstCard(
       isNewDocument: appModel.isNewDocument, backgroundLaunch: backgroundLaunch || testing)
     let needsRecovery = !backgroundLaunch && !testing && appModel.persistenceMessage != nil
+    if firstCard && !needsRecovery && (liveSourcesEnabled || isolated) {
+      preferences.offersGestureTour = true
+    }
     if firstCard || needsRecovery || opensForTest {
       editorWindowController.showEditor(activate: false)
     }
@@ -291,6 +446,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return .terminateCancel
   }
 
+  func applicationDidBecomeActive(_ notification: Notification) {
+    guard calendarPreferences.isEnabled, isSurfaceAvailable, !isScreenLocked else { return }
+    if calendarState.hasReadableContent {
+      calendarSessionCoordinator.validateAccess()
+    } else if calendarState == .denied && calendarSessionCoordinator.isAuthorized {
+      calendarSessionCoordinator.refresh()
+    }
+  }
+
   func applicationShouldTerminateAfterLastWindowClosed(
     _ sender: NSApplication
   ) -> Bool {
@@ -310,6 +474,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    preferences.island.onChange = nil
+    preferences.island.onPreview = nil
+    preferences.island.onPreviewDevice = nil
+    preferences.island.onPreviewChime = nil
+    preferences.island.onRetryWeather = nil
+    chimePlayer.stop()
+    preferences.island.onPreviewLock = nil
+    preferences.island.onPreviewLockSound = nil
+    lockAudio.stop()
+    lockPresenter.stop()
+    cancelIslandInteractions()
     displayLifecycleObserver.stop()
     workspaceApplicationObserver.stop()
     mediaApplicationLifecycleTask?.cancel()
@@ -328,6 +503,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func update(_ state: Keep3State) {
+    if Set(self.state.items.map(\.id)) != Set(state.items.map(\.id)) {
+      // An archive or undo changes the first card implicitly, without a new selection.
+      timeline.cancelDeferredMeeting()
+    } else if self.state.currentFocusID != nil, self.state.currentFocusID != state.currentFocusID {
+      cancelPendingMeetingReturns()
+    }
     self.state = state
     guard isSurfaceAvailable else {
       return
@@ -357,7 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         && navigation.level == .expanded
     )
     rotationCoordinator.setRotationEnabled(
-      preferences.isAutomaticRotationEnabled
+      preferences.isAutomaticRotationEnabled && !prioritizesWork
     )
     rotationCoordinator.update(
       itemIDs: itemIDs,
@@ -375,6 +556,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func applyMediaPreferences() {
+    if !mediaPreferences.focusesBrowserPlaybackTab { browserFocusTask?.cancel() }
+    if let subscribedMediaSource, subscribedMediaSource != mediaPreferences.playbackSource {
+      lockPresenter.updatePlayback(nil)
+      stopMediaSubscription()
+    }
+    if !mediaPreferences.isMediaFirstEnabled
+      || lockMediaSource.map({
+        mediaPreferences.sourcePolicy.suppressedBundleIdentifiers.contains($0.bundleID)
+      }) == true
+    {
+      lockPresenter.updatePlayback(nil)
+      if isScreenLocked, lockMediaSource != nil { stopMediaSubscription() }
+    } else if isScreenLocked, lockMediaSnapshot != nil {
+      updateLockPlayback(lockMediaSnapshot)
+    }
     surfaceModeCoordinator.updateMediaPolicy(mediaPreferences.sourcePolicy)
     surfaceModeCoordinator.updateMediaAppearance(mediaPreferences.appearance)
     mediaSurfaceInteractionModel.updatePreferences(
@@ -389,21 +585,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } else if activeMediaEpoch != nil || isMediaSubscriptionStarting {
       stopMediaSubscription()
     }
+    updateMediaPauseTimer()
+  }
+
+  private func updateMediaPauseTimer() {
+    let canRetire =
+      isSurfaceAvailable && !isScreenLocked
+      && !topSurfaceController.isKeyboardNavigationActive
+    mediaPauseTimer.update(
+      payload: canRetire ? sourceMediaPayload : nil,
+      timeout: mediaPreferences.pauseTimeout, navigation: surfaceNavigationCoordinator.state,
+      pinned: islandOptions.pinRestingChoice
+    ) { [weak self] sessionID in
+      guard let self, self.isSurfaceAvailable, !self.isScreenLocked,
+        !self.topSurfaceController.isKeyboardNavigationActive,
+        self.sourceMediaPayload?.sessionID == sessionID,
+        self.sourceMediaPayload?.playbackState == .paused
+      else { return }
+      let active = self.compactCalendarState.events.contains {
+        $0.isActive(at: .now, options: self.islandOptions)
+      }
+      self.surfaceNavigationCoordinator.retirePausedMedia(
+        sessionID, options: self.islandOptions, calendarActive: active)
+    }
   }
 
   private func applyCalendarPreferences() {
+    calendarSessionCoordinator.setPolicy(CalendarReadPolicy(options: islandOptions))
     calendarSessionCoordinator.setEnabled(calendarPreferences.isEnabled)
   }
 
   private func handleFrontmostApplicationChange(
     _ bundleIdentifier: String?
   ) {
+    refreshIslandVisibility()
+    if calendarPreferences.isEnabled, isSurfaceAvailable, !isScreenLocked,
+      calendarState.hasReadableContent, !calendarSessionCoordinator.isAuthorized
+    {
+      calendarSessionCoordinator.invalidateAndClear()
+      calendarSessionCoordinator.refresh()
+    }
+    if liveSourcesEnabled, islandOptions.replaceSystemHUD, isSurfaceAvailable, !isScreenLocked {
+      systemMonitor.update(preferences.island.options)
+    }
     surfaceModeCoordinator.updateFrontmostBundleIdentifier(bundleIdentifier)
     refreshMediaWorkspaceContext()
   }
 
   private func refreshMediaWorkspaceContext() {
-    guard isSurfaceAvailable,
+    guard isSurfaceAvailable, !isScreenLocked,
       mediaPreferences.isMediaFirstEnabled
     else {
       return
@@ -414,7 +644,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func handleApplicationLifecycleChange() {
-    guard isSurfaceAvailable,
+    guard isSurfaceAvailable, !isScreenLocked,
       mediaPreferences.isMediaFirstEnabled
     else {
       return
@@ -442,21 +672,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func handleDisplayLifecycleEvent(_ event: DisplayLifecycleEvent) {
+    // Lock widgets have a separate presentation group. A Space change alone
+    // must not tear it down while the lock screen is settling.
+    if event == .activeSpaceChanged && isScreenLocked { return }
+    if event == .activeSpaceChanged || event == .displayConfigurationChanged {
+      refreshIslandVisibility()
+    }
     displayLifecycleCoordinator.handle(event)
   }
 
   private func refreshSurface() {
-    guard isSurfaceAvailable else {
+    if isScreenLocked {
+      lockPresenter.refreshDisplays()
       return
     }
-    resetSurfaceToCurrentFocus()
+    guard isSurfaceAvailable else { return }
+    // A screen or Space change need not produce a media/calendar revision.
+    // Rebuild the display targets directly, without resetting rotation or choice.
+    surfaceGestureRecognizer.cancel()
+    timeline.cancelHover()
+    topSurfaceController.purgeSnapshots()
+    renderSelectedSurface()
   }
 
   private func deactivateSurface() {
+    lockPresenter.setDisplayAvailable(false)
     guard isSurfaceAvailable else {
       return
     }
     isSurfaceAvailable = false
+    cancelIslandInteractions()
     surfaceNavigationCoordinator.setSurfaceAvailable(false)
     surfaceModeCoordinator.setSurfaceAvailable(false)
     calendarSessionCoordinator.invalidateAndClear()
@@ -468,17 +713,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func activateSurface() {
-    guard !isSurfaceAvailable else {
+    lockPresenter.setDisplayAvailable(true)
+    guard !isScreenLocked, !isSurfaceAvailable else {
       return
     }
     isSurfaceAvailable = true
+    configureSystemSources()
     resetSurfaceToCurrentFocus()
     surfaceNavigationCoordinator.setSurfaceAvailable(true)
     surfaceModeCoordinator.setSurfaceAvailable(true)
     surfaceNavigationCoordinator.reconcileAfterAvailability()
     surfaceModeCoordinator.reconcileAfterAvailability()
     rotationCoordinator.setSurfaceAvailable(true)
-    if calendarPreferences.isEnabled {
+    if calendarPreferences.isEnabled && !isScreenLocked {
       calendarSessionCoordinator.refresh()
     }
     if mediaPreferences.isMediaFirstEnabled {
@@ -499,6 +746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func handleSourcePresentation(
     _ presentation: TopSurfacePresentation
   ) {
+    defer { updateMediaPauseTimer() }
     switch presentation {
     case .hidden:
       presentPriorities(nil)
@@ -515,14 +763,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if isNewSession {
         surfaceNavigationCoordinator.beginMediaSession(
           payload.sessionID,
-          automaticallySelect: payload.playbackState == .playing
+          automaticallySelect: payload.playbackState == .playing && acceptsAutomaticMedia
         )
       } else {
         surfaceNavigationCoordinator.beginMediaSession(
           payload.sessionID,
-          automaticallySelect: didStartPlaying
+          automaticallySelect: didStartPlaying && acceptsAutomaticMedia
         )
         renderSelectedSurface()
+      }
+      if isNewSession || didStartPlaying || payload.playbackState == .paused {
+        reconcileRestingSelection()
       }
     case .calendar:
       break
@@ -551,8 +802,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func handleCalendarState(_ state: CalendarSessionState) {
+    let prior = calendarState.events.first?.occurrence
     calendarState = state
     calendarRevision &+= 1
+    updateLinkedMeetings()
+    if let event = timeline.notice?.calendarEvent,
+      !calendarSessionCoordinator.alertEvents.contains(where: {
+        $0.occurrence == event.occurrence && $0.title == event.title
+      })
+    {
+      timeline.clear(notify: false)
+    }
+    if prior != state.events.first?.occurrence {
+      surfaceNavigationCoordinator.invalidateDismissal(of: .calendar)
+    }
+    if !state.isComponentAvailable || !calendarSessionCoordinator.isAuthorized {
+      cancelMeetingReturn()
+      topSurfaceController.purgeSnapshots()
+      if timeline.notice?.isCalendar == true { timeline.clear(notify: false) }
+      if expandedChoice == .pair || expandedChoice == .calendar { expandedChoice = nil }
+    }
     let availabilityChanged =
       surfaceNavigationCoordinator.isAvailable(.calendar)
       != state.isComponentAvailable
@@ -560,12 +829,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       state.isComponentAvailable,
       for: .calendar
     )
-    if !availabilityChanged {
-      renderSelectedSurface()
-    }
+    if !availabilityChanged { renderSelectedSurface() }
+    updateCalendarActivity()
+    reconcileRestingSelection()
   }
 
   private func handleNavigationState(_ state: SurfaceNavigationState) {
+    updateMediaPauseTimer()
+    if state.level != .expanded || expandedChoice?.owner != state.selectedComponent {
+      expandedChoice = nil
+    }
+    if state.level == .expanded { timeline.cancelHover() }
+    if state.transitionCause == .gesture && state.selectedComponent != .calendar {
+      cancelPendingMeetingReturns()
+    }
     appModel.surfaceSelected(state.selectedComponent)
     if state.selectedComponent == .priorities, state.transitionCause == .gesture,
       state.level != .expanded, state.availableComponents.contains(.priorities)
@@ -589,22 +866,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         && sourceMediaPayload != nil
     )
     renderSelectedSurface()
+    applyFocusSelectionIfReady()
   }
 
   private func renderSelectedSurface() {
-    defer { synchronizeSurfaceGestureContext() }
+    // AppKit can reconcile a tracking area synchronously during a frame update.
+    guard !isRenderingSurface else {
+      needsRender = true
+      return
+    }
+    isRenderingSurface = true
+    defer {
+      isRenderingSurface = false
+      synchronizeSurfaceGestureContext()
+      if needsRender {
+        needsRender = false
+        Task { @MainActor [weak self] in self?.renderSelectedSurface() }
+      }
+    }
+    if calendarState.hasReadableContent { calendarSessionCoordinator.validateAccess() }
     let navigation = surfaceNavigationCoordinator.state
-    guard isSurfaceAvailable, navigation.isPresented else {
+    calendarSessionCoordinator.presentAgenda(
+      isSurfaceAvailable && !isScreenLocked && !lockPresenter.isPreviewing
+        && navigation.isPresented && navigation.selectedComponent == .calendar
+        && navigation.effectiveLevel == .expanded && timeline.notice == nil,
+      showMonth: islandOptions.showMonth)
+    guard isSurfaceAvailable, !isScreenLocked, !lockPresenter.isPreviewing, navigation.isPresented
+    else {
+      spectrum.stop()
       topSurfaceController.remove()
       return
     }
 
+    islandRender.canPair = expandedChoices.contains(.pair)
+    if timeline.notice == nil {
+      deviceExample = nil
+      exampleFinish = nil
+    }
+    if let notice = timeline.notice, !topSurfaceController.isKeyboardNavigationActive {
+      showIsland(.notice(notice))
+      return
+    }
     let level = navigation.effectiveLevel
     let expansionReason: SurfaceExpansionReason =
       navigation.isHoverPreviewed ? .hover : level == .expanded ? .manual : .none
     switch navigation.selectedComponent {
     case .priorities:
       guard let sourceFocusPayload else {
+        spectrum.stop()
         topSurfaceController.remove()
         return
       }
@@ -621,6 +930,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       )
     case .media:
       guard let sourceMediaPayload else {
+        spectrum.stop()
         topSurfaceController.remove()
         return
       }
@@ -641,28 +951,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isHovered: navigation.isHovering,
         navigationContext: navigation.navigationContext
       )
-      topSurfaceController.showOnPrimaryDisplay(.media(media), focusMetrics: surfaceMetrics)
+      if level == .expanded, currentExpandedChoice == .pair {
+        // Once both panes are on screen, transport changes belong inside the
+        // player. Don't re-evaluate automatic pairing underneath the pointer.
+        expandedChoice = .pair
+        let calendar = CalendarSurfacePayload(
+          state: calendarState, level: .expanded,
+          revision: calendarRevision, isHovered: navigation.isHovering,
+          navigationContext: navigation.navigationContext)
+        showIsland(.pair(media, calendar))
+      } else {
+        showIsland(.media(media))
+      }
     case .calendar:
       let calendar = CalendarSurfacePayload(
-        state: calendarState,
+        state: level == .expanded ? calendarState : compactCalendarState,
         level: level,
         revision: calendarRevision,
         isHovered: navigation.isHovering,
-        navigationContext: navigation.navigationContext
+        navigationContext: navigation.navigationContext,
+        agenda: level == .expanded ? calendarSessionCoordinator.agenda : .init()
       )
-      topSurfaceController.showOnPrimaryDisplay(.calendar(calendar), focusMetrics: surfaceMetrics)
+      showIsland(.calendar(calendar))
     }
   }
 
   private func synchronizeSurfaceGestureContext() {
     let navigation = surfaceNavigationCoordinator.state
-    guard navigation.isPresented,
-      let interactionFrame =
-        topSurfaceController.visibleInteractionFrameInScreen
+    guard navigation.isPresented, timeline.notice == nil, !isScreenLocked,
+      let interactionFrame = topSurfaceController.visibleScrollFrameInScreen
     else {
       surfaceGestureRecognizer.updateContext(nil)
+      topSurfaceController.showTravel(.zero)
       return
     }
+    let supported =
+      sourceMediaPayload?.areControlsEnabled == true
+      ? (sourceMediaPayload?.session?.capabilities ?? []) : []
+    let permits = Set(
+      SurfaceGestureIntent.allCases.filter { intent in
+        if (intent == .previousItem || intent == .nextItem) && state.items.count < 2 {
+          return false
+        }
+        return islandOptions.permits(
+          intent, level: navigation.level,
+          canCycle: expandedChoices.count > 1, capabilities: supported,
+          canRestore: surfaceNavigationCoordinator.canRestoreActivity)
+      })
     surfaceGestureRecognizer.updateContext(
       SurfaceGestureContext(
         component: navigation.selectedComponent,
@@ -671,20 +1006,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mediaSessionID:
           navigation.selectedComponent == .media
           ? sourceMediaPayload?.sessionID : nil,
-        interactionFrameInScreen: interactionFrame
+        interactionFrameInScreen: interactionFrame,
+        permitted: permits, swipeUpCloses: true
       )
     )
+    topSurfaceController.showTravel(surfaceGestureRecognizer.travel)
   }
 
   private func renderFocus(_ payload: FocusSurfacePayload) {
     guard let id = payload.visibleItemID,
       let position = state.items.firstIndex(where: { $0.id == id })
     else {
+      spectrum.stop()
       topSurfaceController.remove()
       return
     }
 
-    let content = TopSurfaceContent(
+    var content = TopSurfaceContent(
       item: state.items[position],
       position: position + 1,
       itemCount: state.items.count,
@@ -696,24 +1034,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         itemSwitchEffect: preferences.itemSwitchEffect
       )
     )
-    topSurfaceController.showOnPrimaryDisplay(
-      .focus(content), focusMetrics: focusSurfaceMetrics(for: content)
-    )
+    if payload.isExpanded, calendarSessionCoordinator.isAuthorized {
+      content.linkedMeeting = appModel.calendarMeetings.first { $0.priority == id && $0.end > .now }
+    }
+    showIsland(.focus(content), contentClass: content.expandedContentClass)
   }
 
   private var surfaceActions: TopSurfaceActions {
     TopSurfaceActions(
       onHoverChanged: { [weak self] isInside in
-        self?.surfaceNavigationCoordinator.setHovering(isInside)
+        self?.pointerChanged(isInside)
       },
       onScroll: { [weak self] event in
         self?.handleSurfaceScroll(event)
       },
       onActivateSurface: { [weak self] in
-        self?.activateSurfaceForKeyboardNavigation()
+        guard let self else { return }
+        if NSWorkspace.shared.isVoiceOverEnabled || NSApp.currentEvent?.type == .keyDown {
+          self.activateSurfaceForKeyboardNavigation()
+        } else {
+          self.openFromTopEdge()
+        }
       },
       onRequestKeyboardNavigation: { [weak self] in
-        self?.topSurfaceController.beginKeyboardNavigation()
+        self?.activateSurfaceForKeyboardNavigation()
       },
       onSurfaceNavigation: { [weak self] intent in
         self?.surfaceNavigationCoordinator.apply(intent)
@@ -722,6 +1066,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.dismissSurfaceNavigation()
       },
       onBrowse: { [weak self] direction in
+        self?.cancelPendingMeetingReturns()
         self?.interactionModel.browse(direction)
       },
       onOpenItem: { [weak self] in
@@ -742,20 +1087,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.editorWindowController.showEditor()
           }
       },
-      onShowPriorities: { [weak self] in self?.showPriorities() },
       onHideTitle: { [weak self] in
         self?.preferences.setShowsFocusTitle(false)
         self?.dismissSurfaceNavigation()
       },
       onMediaAction: { [weak self] action in
         self?.handleMediaAction(action)
+      },
+      onCycle: { [weak self] in self?.cycleExpanded(.next) },
+      onTopEdge: { [weak self] in self?.openFromTopEdge() },
+      onSelectExpanded: { [weak self] choice in self?.selectExpanded(choice) },
+      onOpenCalendar: { [weak self] event in self?.openCalendar(event, join: false) },
+      onJoinMeeting: { [weak self] event in self?.openCalendar(event, join: true) },
+      onCalendarAgenda: { [weak self] action in
+        guard let self, self.isSurfaceAvailable, !self.isScreenLocked else { return }
+        if case .dismissReminder(let event) = action {
+          guard self.timeline.notice?.calendarEvent == event else { return }
+          self.timeline.clear(notify: false)
+        }
+        self.calendarSessionCoordinator.handle(action)
+        if case .dismissReminder = action { self.reconcilePointerAfterNotice() }
+      },
+      onOpenNotice: { [weak self] in self?.openCurrentNotice() },
+      onLeftHover: { [weak self] inside in self?.leftWingChanged(inside) },
+      onChangeVolume: { [weak self] value in self?.systemMonitor.setVolume(value) },
+      onInteractionScreenChanged: { [weak self] in
+        self?.surfaceGestureRecognizer.cancel()
+        self?.timeline.cancelHover()
+        self?.renderSelectedSurface()
+      },
+      onInteractionScreenLost: { [weak self] in
+        guard let self else { return }
+        self.hoverExit?.cancel()
+        self.hoveredWing = false
+        self.topEdgeDeadline = .now
+        self.surfaceGestureRecognizer.cancel()
+        self.timeline.cancelHover()
+        self.surfaceNavigationCoordinator.endDisplayInteraction()
       }
     )
   }
 
-  private func dismissSurfaceNavigation() {
-    surfaceNavigationCoordinator.dismissExpansion()
+  private func dismissSurfaceNavigation(fromSwipe: Bool = false) {
+    timeline.clear(notify: false)
+    surfaceNavigationCoordinator.dismissExpansion(fromSwipe: fromSwipe)
     topSurfaceController.endKeyboardNavigation()
+    applyFocusSelectionIfReady()
     // While the panel owned the keyboard a hardware-level surface kept its
     // compact hit region. Return the space to the menu bar when dismissing.
     if surfaceNavigationCoordinator.state.effectiveLevel == .hardware { renderSelectedSurface() }
@@ -768,8 +1145,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func activateSurfaceForKeyboardNavigation() {
+    timeline.clear(notify: false)
+    surfaceNavigationCoordinator.setLevel(.expanded, cause: .pointer)
     topSurfaceController.beginKeyboardNavigation()
-    surfaceNavigationCoordinator.setLevel(.expanded, cause: .keyboard)
   }
 
   private func handlePendingMediaActionChange(
@@ -806,17 +1184,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func handleSurfaceScroll(_ event: SurfaceScrollEvent) {
+    guard timeline.notice == nil, isSurfaceAvailable, !isScreenLocked else { return }
+    if event.physicalPhase == .began {
+      timeline.cancelHover()
+      synchronizeSurfaceGestureContext()
+    }
     let recognition = surfaceGestureRecognizer.recognize(event)
-    if let feedbackIntent = recognition.feedbackIntent {
+    if event.source == .trackpad {
+      topSurfaceController.showTravel(surfaceGestureRecognizer.travel)
+    }
+    if let feedbackIntent = recognition.feedbackIntent, event.source == .trackpad,
+      shouldGiveFeedback()
+    {
       performSurfaceGestureFeedback(for: feedbackIntent)
     }
     guard let intent = recognition.committedIntent else {
       return
     }
+    if event.source == .trackpad {
+      switch intent {
+      case .previousComponent, .nextComponent:
+        cycleExpanded(intent == .previousComponent ? .previous : .next)
+        return
+      case .advanceDepth:
+        if islandOptions.swipeToDismiss && surfaceNavigationCoordinator.restoreActivity() { return }
+        guard islandOptions.swipeToToggle else { return }
+      case .retreatDepth:
+        if surfaceNavigationCoordinator.state.level == .compact {
+          surfaceNavigationCoordinator.dismissActivity()
+          return
+        }
+        if surfaceNavigationCoordinator.state.level == .expanded {
+          dismissSurfaceNavigation(fromSwipe: true)
+          return
+        }
+      default: break
+      }
+    }
     switch intent {
     case .previousItem:
+      cancelPendingMeetingReturns()
       interactionModel.browse(.previous)
     case .nextItem:
+      cancelPendingMeetingReturns()
       interactionModel.browse(.next)
     case .previousTrack:
       handleMediaAction(.previous)
@@ -858,12 +1268,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func handleMediaAction(_ action: MediaSurfaceAction) {
+    guard isSurfaceAvailable, !isScreenLocked, isMediaOwningSurface,
+      let current = currentMediaSnapshot, current.subscriptionEpoch == activeMediaEpoch,
+      sourceMediaPayload?.sessionID == current.session.sessionID,
+      sourceMediaPayload?.contentRevision == current.contentRevision,
+      sourceMediaPayload?.capabilityRevision == current.capabilityRevision,
+      sourceMediaPayload?.areControlsEnabled == true
+    else { return }
     if case .openPlayer(let bundleIdentifier) = action {
+      guard current.session.sourceBundleIdentifier == bundleIdentifier else { return }
       topSurfaceController
         .performActionWithoutRestoringPreviousApplication {
-          _ = mediaPlayerApplicationActivator.activate(
-            bundleIdentifier: bundleIdentifier
-          )
+          openMediaSource(current, bundleIdentifier: bundleIdentifier)
         }
       return
     }
@@ -875,17 +1291,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return
     }
     if case .copySource(let url) = action {
+      guard current.session.publicShareURL == url else { return }
       NSPasteboard.general.clearContents()
       NSPasteboard.general.writeObjects([url as NSURL])
       return
     }
     Task { @MainActor [weak self] in
-      _ = await self?.mediaCommandCoordinator.perform(action)
+      guard let self, !self.isScreenLocked, self.isMediaOwningSurface,
+        self.activeMediaEpoch == current.subscriptionEpoch,
+        self.currentMediaSnapshot?.session.sessionID == current.session.sessionID,
+        self.currentMediaSnapshot?.contentRevision == current.contentRevision,
+        self.currentMediaSnapshot?.capabilityRevision == current.capabilityRevision
+      else { return }
+      _ = await self.mediaCommandCoordinator.perform(action)
+    }
+  }
+
+  private func openMediaSource(_ snapshot: MediaSessionSnapshot, bundleIdentifier: String) {
+    browserFocusTask?.cancel()
+    if bundleIdentifier == PlayingTabBridge.bundleIdentifier,
+      snapshot.session.sourceBundleIdentifier == bundleIdentifier,
+      mediaPreferences.focusesBrowserPlaybackTab,
+      PlayingTabRegistration.local?.registered == true
+    {
+      PlayingTabBridge.reveal()
+    }
+    guard
+      let request = BrowserPlaybackRequest(
+        session: snapshot.session, enabled: mediaPreferences.focusesBrowserPlaybackTab)
+    else {
+      _ = mediaPlayerApplicationActivator.activate(bundleIdentifier: bundleIdentifier)
+      return
+    }
+    let epoch = snapshot.subscriptionEpoch
+    let revision = snapshot.contentRevision
+    browserFocusTask = Task { @MainActor [weak self] in
+      await BrowserPlaybackFocus.live.open(request) { [weak self] in
+        guard let self, self.isSurfaceAvailable, !self.isScreenLocked,
+          self.mediaPreferences.focusesBrowserPlaybackTab, self.activeMediaEpoch == epoch,
+          self.currentMediaSnapshot?.contentRevision == revision,
+          self.sourceMediaPayload?.session?.sourceBundleIdentifier == bundleIdentifier
+        else { return false }
+        return true
+      } activate: { [weak self] in
+        if let app = NSRunningApplication(processIdentifier: request.processID),
+          app.bundleIdentifier == bundleIdentifier, !app.isTerminated, app.activate(options: [])
+        {
+          return
+        }
+        _ = self?.mediaPlayerApplicationActivator.activate(bundleIdentifier: bundleIdentifier)
+      }
     }
   }
 
   private func startMediaSubscription() {
-    guard isSurfaceAvailable,
+    guard isSurfaceAvailable, !isScreenLocked,
       mediaPreferences.isMediaFirstEnabled,
       activeMediaEpoch == nil,
       !isMediaSubscriptionStarting
@@ -893,6 +1353,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return
     }
     isMediaSubscriptionStarting = true
+    let source = mediaPreferences.playbackSource
+    subscribedMediaSource = source
     mediaLifecycleGeneration &+= 1
     let generation = mediaLifecycleGeneration
     mediaLifecycleQueue.enqueue { [weak self] in
@@ -908,6 +1370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       isMediaSubscriptionStarting = false
       activeMediaEpoch = epoch
       surfaceModeCoordinator.beginMediaEpoch(epoch)
+      await mediaAdapter.selectSource(source)
       let report = await mediaAdapter.start()
       guard generation == mediaLifecycleGeneration else {
         return
@@ -919,6 +1382,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func stopMediaSubscription() {
+    if lockMediaSource != nil { lockTransport.cancel() }
+    browserFocusTask?.cancel()
+    browserFocusTask = nil
+    mediaPauseTimer.cancel()
+    subscribedMediaSource = nil
+    lockMediaSource = nil
+    lockMediaSnapshot = nil
     mediaLifecycleGeneration &+= 1
     isMediaSubscriptionStarting = false
     mediaApplicationLifecycleTask?.cancel()
@@ -962,8 +1432,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func handleMediaSnapshot(_ snapshot: MediaSessionSnapshot?) {
+    if isScreenLocked {
+      guard isSurfaceAvailable, let lockMediaSource, lockMediaSource.epoch == activeMediaEpoch
+      else { return }
+      updateLockPlayback(snapshot)
+      return
+    }
+    if let snapshot, snapshot.subscriptionEpoch != activeMediaEpoch { return }
+    let previous = currentMediaSnapshot
+    if previous?.session.sessionID != snapshot?.session.sessionID
+      || previous?.contentRevision != snapshot?.contentRevision
+    {
+      browserFocusTask?.cancel()
+      browserFocusTask = nil
+    }
+    let pending = mediaCommandCoordinator.pendingAction
     currentMediaSnapshot = snapshot
     surfaceModeCoordinator.receiveMediaSnapshot(snapshot)
+    if let previous, let snapshot, pending == nil, snapshot.playbackState == .playing,
+      previous.session.sessionID == snapshot.session.sessionID,
+      previous.session.title != snapshot.session.title
+        || previous.session.artist != snapshot.session.artist,
+      isMediaOwningSurface, surfaceNavigationCoordinator.state.level == .compact,
+      timeline.notice == nil
+    {
+      mediaSurfaceInteractionModel.previewCurrentTrack(snapshot)
+    }
 
     guard let snapshot else {
       mediaCommandCoordinator.updateContext(
@@ -989,6 +1483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ] == "playing" {
         return MediaFixtureAdapter(onSnapshot: delivery)
       }
+      if !liveSourcesEnabled { return UnavailableMediaRemoteAdapter() }
     #endif
     return MediaRemoteAdapter(onSnapshot: delivery)
   }
@@ -996,18 +1491,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func openEditor(for itemID: UUID) {
     appModel.selectItem(id: itemID)
     editorWindowController.showEditor()
-  }
-
-  private var surfaceMetrics: SurfaceMetrics {
-    preferences.focusMetrics(on: NSScreen.screens.first.map(DisplayDescriptor.init(screen:)))
-  }
-
-  private func focusSurfaceMetrics(
-    for content: TopSurfaceContent
-  ) -> SurfaceMetrics {
-    preferences.focusMetrics(
-      on: NSScreen.screens.first.map(DisplayDescriptor.init(screen:)),
-      contentClass: content.expandedContentClass)
   }
 
   private static func makeAppModel() -> AppModel {
@@ -1084,6 +1567,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ] {
         return CalendarUITestFixtureProvider(fixture: fixture)
       }
+      let environment = ProcessInfo.processInfo.environment
+      if environment["XCTestConfigurationFilePath"] != nil
+        || environment["KEEP3_UI_TEST_STATE_PATH"] != nil
+      {
+        return CalendarUITestFixtureProvider(fixture: "denied")
+      }
     #endif
     return EventKitCalendarAdapter()
   }
@@ -1124,6 +1613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     CalendarEventProviding
   {
     private let status: CalendarAuthorizationState
+    private let eventStart = Date.now.addingTimeInterval(15 * 60)
 
     init(fixture: String) {
       status = fixture == "authorized" ? .fullAccess : .denied
@@ -1139,7 +1629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func events(
       from startDate: Date,
-      through _: Date
+      through _: Date, policy _: CalendarReadPolicy
     ) async throws -> [CalendarEvent] {
       guard status == .fullAccess else {
         return []
@@ -1148,11 +1638,694 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CalendarEvent(
           id: "ui-fixture-event",
           title: "UI Fixture Event",
-          startDate: startDate.addingTimeInterval(15 * 60),
-          endDate: startDate.addingTimeInterval(45 * 60),
-          isAllDay: false
+          startDate: eventStart,
+          endDate: eventStart.addingTimeInterval(30 * 60),
+          isAllDay: false,
+          meeting: MeetingLink(URL(string: "https://meet.google.com/abc-defg-hij"))
         )
       ]
     }
   }
 #endif
+
+@MainActor
+extension AppDelegate {
+  fileprivate var expandedChoices: [ExpandedSurfaceChoice] {
+    ExpandedSurfaceChoice.choices(
+      available: surfaceNavigationCoordinator.state.availableComponents,
+      pairing: islandOptions.pairing,
+      calendarAuthorized: calendarSessionCoordinator.isAuthorized
+        && calendarState.hasReadableContent)
+  }
+
+  fileprivate var currentExpandedChoice: ExpandedSurfaceChoice {
+    let imminent = calendarState.events.contains { $0.isActive(at: .now, options: islandOptions) }
+    return .resolve(
+      selected: surfaceNavigationCoordinator.state.selectedComponent, override: expandedChoice,
+      available: expandedChoices, options: islandOptions,
+      isPlaying: sourceMediaPayload?.playbackState == .playing, hasImminentEvent: imminent)
+  }
+
+  fileprivate var compactCalendarState: CalendarSessionState {
+    guard case .content(_, let refreshing, let failure) = calendarState else {
+      return calendarState
+    }
+    let now = Date.now
+    let events = calendarSessionCoordinator.compactEvents.filter {
+      $0.endDate > now && (islandOptions.showOngoing || $0.startDate > now || $0.isAllDay)
+    }
+    return .content(events: events, isRefreshing: refreshing, refreshFailure: failure)
+  }
+
+  fileprivate var acceptsAutomaticMedia: Bool {
+    let navigation = surfaceNavigationCoordinator.state
+    let userIsOperating =
+      navigation.level == .expanded
+      && (surfaceNavigationCoordinator.userExpanded
+        || topSurfaceController.isKeyboardNavigationActive
+        || navigation.selectionSource == .manual)
+    return !userIsOperating && !islandOptions.pinRestingChoice
+  }
+
+  fileprivate func reconcileRestingSelection(preferencesChanged: Bool = false) {
+    if calendarReturn != nil && !preferencesChanged { return }
+    if !preferencesChanged && !islandOptions.pinRestingChoice,
+      surfaceNavigationCoordinator.state.selectedComponent == .media,
+      sourceMediaPayload?.playbackState == .paused
+    {
+      return
+    }
+    let now = Date.now
+    surfaceNavigationCoordinator.chooseRestingActivity(
+      options: islandOptions, playing: sourceMediaPayload?.playbackState == .playing,
+      calendarActive: compactCalendarState.events.contains {
+        $0.isActive(at: now, options: islandOptions)
+      },
+      preferencesChanged: preferencesChanged)
+  }
+
+  fileprivate func applyFocusSelectionIfReady(changed: Bool = false) {
+    guard !isScreenLocked,
+      surfaceNavigationCoordinator.consumeFocusChange(
+        changed: changed, keyboardActive: topSurfaceController.isKeyboardNavigationActive)
+    else { return }
+    reconcileRestingSelection(preferencesChanged: true)
+    updateMediaPauseTimer()
+  }
+
+  fileprivate func showIsland(
+    _ content: TopSurfacePanelContent,
+    contentClass: FocusExpandedContentClass = .supportingContent
+  ) {
+    var frameOptions = islandRender
+    if case .notice(let notice) = content {
+      if let name = notice.deviceName {
+        frameOptions.device = deviceExample ?? systemState.devices.first(where: { $0.name == name })
+        if let exampleFinish { frameOptions.preferences.headphoneFinish = exampleFinish }
+        if deviceExample == nil, name != systemState.output?.name { frameOptions.outputKind = nil }
+      }
+    }
+    topSurfaceController.showOnDisplays(
+      content, render: frameOptions, visibility: islandVisibility,
+      inactiveCalendar: compactCalendarState, showsFocusTitle: preferences.showsFocusTitle,
+      focusMetrics: { preferences.focusMetrics(on: $0, contentClass: contentClass) })
+    if liveSourcesEnabled {
+      let source =
+        isScreenLocked
+        ? nil
+        : topSurfaceController.waveformSource(
+          render: islandRender,
+          reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+      spectrum.update(source: source, enabled: source != nil)
+    }
+  }
+
+  fileprivate func applyIslandOptions(_ old: IslandOptions, _ new: IslandOptions) {
+    if lockPresenter.isPreviewing, new.changedOnlyLockPosition(from: old) {
+      lockPresenter.repositionPreview(new)
+    } else if new.lockPresentationChanged(from: old) {
+      lockPresenter.clearContent()
+      if isScreenLocked, lockMediaSource != nil { stopMediaSubscription() }
+    }
+    islandRender.preferences = islandOptions
+    configureSystemSources()
+    if old.focusRules != new.focusRules && activeProfile != nil {
+      rotationCoordinator.setRotationEnabled(
+        preferences.isAutomaticRotationEnabled && !prioritizesWork)
+      applyFocusSelectionIfReady(changed: true)
+    }
+    if old.expandOnHover != new.expandOnHover || old.hoverDelay != new.hoverDelay {
+      timeline.cancelHover()
+      hoveredWing = false
+    }
+    if old.pairing != new.pairing { expandedChoice = nil }
+    let policy = CalendarReadPolicy(options: new)
+    if CalendarReadPolicy(options: old) != policy {
+      timeline.cancelDeferredMeeting()
+      journey.stop()
+      preferences.island.routeStatus = nil
+      if timeline.notice?.isCalendar == true { timeline.clear(notify: false) }
+      topSurfaceController.purgeSnapshots()
+      calendarSessionCoordinator.setPolicy(policy)
+    }
+    if let notice = timeline.notice,
+      !notice.isAllowed(using: islandOptions, focused: islandRender.focused)
+    {
+      timeline.clear(notify: false)
+    }
+    if old.restingChoice != new.restingChoice || old.pinRestingChoice != new.pinRestingChoice {
+      reconcileRestingSelection(preferencesChanged: true)
+      updateMediaPauseTimer()
+    }
+    if old.calendarLeadMinutes != new.calendarLeadMinutes || old.showOngoing != new.showOngoing
+      || old.departureReminder != new.departureReminder || old.travelMinutes != new.travelMinutes
+      || old.estimateTravel != new.estimateTravel || old.transport != new.transport
+      || old.departureBufferMinutes != new.departureBufferMinutes
+      || old.calendarPeek != new.calendarPeek || old.calendarAtStart != new.calendarAtStart
+    {
+      updateCalendarActivity()
+      reconcileRestingSelection()
+    }
+    refreshIslandVisibility()
+    renderSelectedSurface()
+  }
+
+  fileprivate func refreshIslandVisibility() {
+    guard liveSourcesEnabled, isSurfaceAvailable, !isScreenLocked else { return }
+    visibilityScan?.cancel()
+    let current = islandOptions
+    visibilityScan = Task { @MainActor [weak self] in
+      let next = await IslandVisibility.observe(options: current)
+      guard let self, !Task.isCancelled, self.isSurfaceAvailable,
+        !self.isScreenLocked, next != self.islandVisibility
+      else { return }
+      self.islandVisibility = next
+      self.renderSelectedSurface()
+    }
+  }
+
+  fileprivate func updateCalendarActivity() {
+    calendarRefresh?.cancel()
+    calendarRefresh = nil
+    calendarDelivery?.cancel()
+    calendarDelivery = nil
+    guard isSurfaceAvailable, !isScreenLocked, calendarState.hasReadableContent,
+      calendarSessionCoordinator.isAuthorized
+    else {
+      journey.stop()
+      preferences.island.routeStatus = nil
+      if !calendarPreferences.isEnabled { calendarPlan = CalendarAlertPlan() }
+      return
+    }
+    guard case .content(_, false, _) = calendarState else { return }
+    let events = calendarSessionCoordinator.prepareAlerts(
+      journey: liveSourcesEnabled ? journey : nil, options: islandOptions)
+    scheduleCalendarNotices(events: events, refresh: true)
+  }
+
+  fileprivate func scheduleCalendarNotices(events: [CalendarEvent], refresh: Bool) {
+    let result = calendarPlan.evaluate(
+      events: events, now: .now, options: islandOptions,
+      travelTime: journey.estimates, pendingRoutes: journey.pending,
+      deliver: { [weak self] notice in
+        self?.showNotice(notice) == true
+      })
+    if let retry = result.retry, retry < result.refresh {
+      calendarDelivery = Task { @MainActor [weak self] in
+        do { try await Task.sleep(for: .seconds(retry)) } catch { return }
+        guard let self, self.isSurfaceAvailable, !self.isScreenLocked,
+          self.calendarSessionCoordinator.validateAccess()
+        else { return }
+        self.scheduleCalendarNotices(
+          events: self.calendarSessionCoordinator.alertEvents, refresh: false)
+      }
+    }
+    guard refresh else { return }
+    let midnight = Calendar.current.dateInterval(of: .day, for: Date.now)?.end
+    let delay = min(result.refresh, max(0.25, (midnight?.timeIntervalSinceNow ?? 300) + 0.1))
+    calendarRefresh = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard let self, self.isSurfaceAvailable, !self.isScreenLocked else { return }
+      self.calendarSessionCoordinator.refresh()
+    }
+  }
+
+  @discardableResult
+  fileprivate func showNotice(_ notice: IslandNotice) -> Bool {
+    if isScreenLocked {
+      guard monitoringLock else { return false }
+      return lockPresenter.showNotice(notice, focused: systemMonitor.state.focused)
+    }
+    guard isSurfaceAvailable,
+      notice.isAllowed(using: islandOptions, focused: islandRender.focused),
+      !topSurfaceController.isKeyboardNavigationActive
+    else { return false }
+    // Don't cover controls while the user is operating an expanded island.
+    guard surfaceNavigationCoordinator.state.level != .expanded else { return false }
+    if notice.isCalendar {
+      guard calendarSessionCoordinator.isAuthorized, timeline.notice == nil,
+        IslandDisplay.selected(IslandDisplay.current(), options: islandOptions)
+          .contains(where: { islandVisibility.allows($0.descriptor, options: islandOptions) })
+      else { return false }
+    }
+    deviceExample = nil
+    exampleFinish = nil
+    if notice.isAdjustment {
+      islandRender.adjustmentEvent &+= 1
+      mediaSurfaceInteractionModel.reset()
+    }
+    surfaceGestureRecognizer.cancel()
+    topSurfaceController.showTravel(.zero)
+    guard timeline.present(notice, options: islandOptions) else { return false }
+    if liveSourcesEnabled, let cue = IslandChime(notice, profile: systemState.focusProfile),
+      cue.enabled(using: islandOptions)
+    {
+      chimePlayer.play(cue)
+    }
+    return true
+  }
+
+  fileprivate func openCurrentNotice() {
+    let notice = timeline.notice
+    timeline.clear(notify: false)
+    if notice?.isCalendar == true, surfaceNavigationCoordinator.isAvailable(.calendar) {
+      surfaceNavigationCoordinator.select(.calendar)
+    }
+    if surfaceNavigationCoordinator.state.availableComponents.isEmpty {
+      renderSelectedSurface()
+      return
+    }
+    surfaceNavigationCoordinator.setLevel(.expanded, cause: .pointer)
+    if let event = notice?.calendarEvent,
+      CalendarReadPolicy(options: islandOptions).permits(event.source?.id, compact: false),
+      islandOptions.showMonth
+        || !calendarState.events.contains(where: {
+          $0.occurrence == event.occurrence
+        })
+    {
+      calendarSessionCoordinator.handle(.select(event.startDate))
+    }
+    renderSelectedSurface()
+  }
+
+  fileprivate func openFromTopEdge() {
+    topEdgeDeadline = .now + .milliseconds(125)
+    if timeline.notice != nil {
+      openCurrentNotice()
+      return
+    }
+    guard !surfaceNavigationCoordinator.state.availableComponents.isEmpty else { return }
+    timeline.cancelHover()
+    surfaceNavigationCoordinator.setLevel(.expanded, cause: .pointer)
+  }
+
+  fileprivate func pointerChanged(_ inside: Bool) {
+    hoverExit?.cancel()
+    timeline.cancelHover()
+    guard !isScreenLocked, isSurfaceAvailable else { return }
+    if !inside,
+      MediaPlaybackRateMenu.deferPointerExit({ [weak self] in
+        guard let self, !self.isScreenLocked, self.isSurfaceAvailable else { return }
+        self.reconcilePointerAfterNotice()
+      })
+    {
+      return
+    }
+    if !inside, ContinuousClock.now < topEdgeDeadline {
+      let deadline = topEdgeDeadline
+      hoverExit = Task { @MainActor [weak self] in
+        do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+        guard let self else { return }
+        let over =
+          self.topSurfaceController.visibleInteractionFrameInScreen?
+          .contains(NSEvent.mouseLocation) == true
+        if !over { self.pointerChanged(false) }
+      }
+      return
+    }
+    if !inside { hoveredWing = false }
+    if timeline.notice != nil {
+      if !inside { surfaceNavigationCoordinator.setHovering(false, collapseExpansion: false) }
+      return
+    }
+    let collapse =
+      surfaceNavigationCoordinator.userExpanded && !topSurfaceController.isKeyboardNavigationActive
+    surfaceNavigationCoordinator.setHovering(inside, collapseExpansion: collapse)
+    guard inside, surfaceNavigationCoordinator.state.level != .expanded else { return }
+    if shouldGiveFeedback() { surfaceHapticFeedback.performNavigationGesture() }
+    if islandOptions.expandOnHover {
+      let generation = surfaceNavigationCoordinator.state.generation
+      timeline.scheduleHover(after: islandOptions.hoverDelay) { [weak self] in
+        guard let self, self.isSurfaceAvailable, !self.isScreenLocked,
+          self.surfaceNavigationCoordinator.state.isHovering,
+          self.surfaceNavigationCoordinator.state.generation == generation
+        else { return }
+        self.surfaceNavigationCoordinator.setLevel(.expanded, cause: .pointer)
+      }
+    }
+  }
+
+  fileprivate func reconcilePointerAfterNotice() {
+    let inside =
+      topSurfaceController.visibleInteractionFrameInScreen?.contains(NSEvent.mouseLocation) == true
+    if surfaceNavigationCoordinator.state.isHovering != inside {
+      pointerChanged(inside)
+    }
+    if !inside { reconcileRestingSelection() }
+  }
+
+  fileprivate func leftWingChanged(_ inside: Bool) {
+    hoveredWing = inside
+    guard !islandOptions.expandOnHover else { return }
+    timeline.cancelHover()
+    guard inside else { return }
+    let component = surfaceNavigationCoordinator.state.selectedComponent
+    timeline.scheduleHover(after: 0.15) { [weak self] in
+      guard let self, self.hoveredWing, self.isSurfaceAvailable, !self.isScreenLocked,
+        self.surfaceNavigationCoordinator.state.selectedComponent == component,
+        self.surfaceNavigationCoordinator.state.effectiveLevel == .compact
+      else { return }
+      switch component {
+      case .media:
+        if let snapshot = self.currentMediaSnapshot {
+          self.mediaSurfaceInteractionModel.previewCurrentTrack(snapshot)
+        }
+      case .calendar:
+        if let event = self.compactCalendarState.events.first,
+          self.calendarSessionCoordinator.alertEvents.contains(event)
+        {
+          self.showNotice(.calendar(event))
+        }
+      case .priorities: break
+      }
+    }
+  }
+
+  fileprivate func shouldGiveFeedback() -> Bool {
+    guard islandOptions.haptics, lastHaptic.duration(to: .now) >= .milliseconds(100) else {
+      return false
+    }
+    lastHaptic = .now
+    return true
+  }
+
+  fileprivate func cycleExpanded(_ direction: SurfaceNavigationDirection) {
+    guard islandOptions.swipeToCycle, timeline.notice == nil,
+      surfaceNavigationCoordinator.state.level == .expanded,
+      let next = currentExpandedChoice.neighbour(direction, in: expandedChoices)
+    else { return }
+    selectExpanded(next)
+  }
+
+  fileprivate func selectExpanded(_ choice: ExpandedSurfaceChoice) {
+    guard expandedChoices.contains(choice), surfaceNavigationCoordinator.state.level == .expanded
+    else { return }
+    expandedChoice = choice
+    surfaceNavigationCoordinator.select(choice.owner)
+  }
+
+  fileprivate func openCalendar(_ event: CalendarEvent?, join: Bool) {
+    guard !isScreenLocked, isSurfaceAvailable, calendarSessionCoordinator.validateAccess() else {
+      return
+    }
+    if let event, !calendarSessionCoordinator.canOpen(event) || (join && event.endDate <= .now) {
+      return
+    }
+    let target = event?.startDate ?? calendarSessionCoordinator.agenda.month?.selection
+    topSurfaceController.performActionWithoutRestoringPreviousApplication {
+      self.surfaceNavigationCoordinator.dismissExpansion()
+      if join {
+        guard let meeting = event?.meeting else { return }
+        NSWorkspace.shared.open(meeting.url)
+      } else if let target,
+        let url = URL(
+          string:
+            "calshow:" + String(Int(target.timeIntervalSinceReferenceDate)))
+      {
+        if !NSWorkspace.shared.open(url) {
+          _ = self.mediaPlayerApplicationActivator.activate(bundleIdentifier: "com.apple.iCal")
+        }
+      } else {
+        _ = self.mediaPlayerApplicationActivator.activate(bundleIdentifier: "com.apple.iCal")
+      }
+    }
+  }
+
+  fileprivate func updateLinkedMeetings() {
+    let meetings = calendarSessionCoordinator.linkedMeetings.filter { $0.end > .now }
+    appModel.showCalendarMeetings(meetings)
+  }
+
+  fileprivate func cancelPendingMeetingReturns() {
+    timeline.cancelDeferredMeeting()
+    calendarSessionCoordinator.cancelPendingReturns()
+  }
+
+  fileprivate func cancelMeetingReturn() {
+    timeline.cancelDeferredMeeting()
+    guard calendarReturn != nil else { return }
+    calendarReturn?.cancel()
+    calendarReturn = nil
+    rotationCoordinator.resumeResettingToCurrentFocus()
+  }
+
+  fileprivate func returnAfterMeeting(to priority: UUID) {
+    guard isSurfaceAvailable, !isScreenLocked, !lockPresenter.isPreviewing,
+      calendarState.hasReadableContent, calendarSessionCoordinator.isAuthorized,
+      !topSurfaceController.isKeyboardNavigationActive,
+      !islandOptions.pinRestingChoice,
+      !islandRender.focused || islandOptions.allowCalendarDuringFocus,
+      appModel.unsavedCards[priority] == nil, state.items.contains(where: { $0.id == priority }),
+      calendarReturn == nil
+    else { return }
+    if timeline.deferMeetingIfBusy(priority) { return }
+    guard let previous = surfaceNavigationCoordinator.beginMeetingReturn() else { return }
+    rotationCoordinator.pause()
+    interactionModel.showRotatedItem(priority)
+    calendarReturn = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .seconds(12)) } catch { return }
+      guard let self else { return }
+      self.calendarReturn = nil
+      self.rotationCoordinator.resumeResettingToCurrentFocus()
+      self.surfaceNavigationCoordinator.endMeetingReturn(previous)
+      self.reconcileRestingSelection()
+    }
+  }
+
+  fileprivate func previewLock() {
+    guard !isScreenLocked else { return }
+    lockPresenter.preview(.demo(options: islandOptions), options: islandOptions)
+  }
+
+  fileprivate func handleLockTransition(_ cue: IslandLockCue) {
+    let options = islandOptions
+    if liveSourcesEnabled, cue.enabled(in: options) { lockAudio.play(cue) }
+    if cue == .unlock, options.lockGlyph, options.lockWidgets,
+      isSurfaceAvailable, !isScreenLocked, timeline.notice == nil
+    {
+      timeline.present(.unlocked, options: options)
+    }
+  }
+
+  fileprivate func makeLockSummary() -> IslandLockSummary? {
+    let next =
+      islandOptions.lockCalendar && calendarSessionCoordinator.isAuthorized
+      ? compactCalendarState.events.first(where: { !$0.isAllDay && $0.startDate > .now })?
+        .startDate : nil
+    var status = systemState
+    if islandOptions.lockBattery, status.power?.level == nil {
+      status.power = .sample()
+    }
+    let track = approvedLockSource()?.track(
+      for: currentMediaSnapshot, options: islandOptions, policy: mediaPreferences.sourcePolicy)
+    let visible = IslandLockSummary.make(
+      options: islandOptions, status: status, nowPlaying: track,
+      nextStart: next,
+      weather: islandOptions.automaticWeatherLocation && !forecast.canShowNearby
+        ? nil : islandRender.weather)
+    if visible == nil && islandOptions.lockWidgets
+      && (islandOptions.lockGlyph || islandOptions.lockSound || islandOptions.unlockSound
+        || islandOptions.hasLockNotices || islandOptions.lockAwakeMinutes > 0
+        || islandOptions.lockFocus || islandOptions.lockDevices)
+    {
+      return IslandLockSummary()
+    }
+    return visible
+  }
+
+  fileprivate func updateLock(_ locked: Bool) {
+    if locked {
+      browserFocusTask?.cancel()
+      mediaPauseTimer.cancel()
+      lockMediaSource = approvedLockSource()
+      if lockMediaSource != nil { updateLockPlayback(currentMediaSnapshot) }
+      cancelIslandInteractions()
+      surfaceNavigationCoordinator.dismissExpansion()
+      calendarSessionCoordinator.invalidateAndClear()
+      mediaApplicationLifecycleTask?.cancel()
+      mediaCommandCoordinator.cancel()
+      mediaSurfaceInteractionModel.reset()
+      if lockMediaSource == nil { stopMediaSubscription() }
+      topSurfaceController.remove()
+    } else {
+      if lockMediaSource != nil { stopMediaSubscription() }
+      guard displayLifecycleCoordinator.isAvailable else { return }
+      guard isSurfaceAvailable else {
+        activateSurface()
+        return
+      }
+      configureSystemSources()
+      refreshIslandVisibility()
+      calendarSessionCoordinator.refresh()
+      startMediaSubscription()
+      renderSelectedSurface()
+    }
+  }
+
+  private func approvedLockSource() -> IslandLockMediaSource? {
+    guard let payload = sourceMediaPayload, let snapshot = currentMediaSnapshot,
+      snapshot.contentRevision == payload.contentRevision,
+      snapshot.capabilityRevision == payload.capabilityRevision,
+      snapshot.playbackState == .playing, snapshot.subscriptionEpoch == activeMediaEpoch,
+      let source = IslandLockMediaSource(
+        payload: payload, epoch: activeMediaEpoch, options: islandOptions,
+        frontmostBundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier),
+      source.track(for: snapshot, options: islandOptions, policy: mediaPreferences.sourcePolicy)
+        != nil
+    else { return nil }
+    return source
+  }
+
+  private func updateLockPlayback(_ snapshot: MediaSessionSnapshot?) {
+    guard isScreenLocked, let lockMediaSource else { return }
+    let track = lockTransport.receive(
+      snapshot, from: lockMediaSource, epoch: activeMediaEpoch, options: islandOptions,
+      policy: mediaPreferences.sourcePolicy,
+      output: monitoringLock ? systemMonitor.state.output : nil)
+    lockMediaSnapshot = track == nil ? nil : snapshot
+    lockPresenter.updatePlayback(track)
+  }
+
+  private func handleLockControl(_ request: IslandLockRequest) {
+    Task { @MainActor [weak self] in
+      guard let self, self.liveSourcesEnabled, self.isSurfaceAvailable, self.isScreenLocked,
+        self.displayLifecycleCoordinator.isAvailable, self.lockPresenter.accepts(request)
+      else { return }
+      await self.lockTransport.perform(
+        request, confirmed: true, from: self.lockMediaSource, epoch: self.activeMediaEpoch,
+        options: self.islandOptions, policy: self.mediaPreferences.sourcePolicy,
+        output: self.monitoringLock ? self.systemMonitor.state.output : nil
+      ) { [weak self] value in
+        guard let self, self.monitoringLock, self.lockPresenter.accepts(request) else { return }
+        self.systemMonitor.setVolume(value)
+      }
+    }
+  }
+
+  private func monitorLock(_ active: Bool) {
+    guard liveSourcesEnabled else { return }
+    if monitoringLock {
+      monitoringLock = false
+      systemMonitor.stop()
+    }
+    guard active, isScreenLocked, displayLifecycleCoordinator.isAvailable else {
+      if lockMediaSource != nil { lockTransport.cancel() }
+      return
+    }
+    if let monitor = islandOptions.lockMonitorOptions(hasPlayer: lockMediaSource != nil) {
+      monitoringLock = true
+      systemMonitor.canHandleKeys = { false }
+      systemMonitor.onChange = { [weak self] state in
+        guard let self, self.monitoringLock, self.isScreenLocked else { return }
+        self.lockPresenter.updateStatus(state)
+        if self.islandOptions.lockVolume { self.updateLockPlayback(self.lockMediaSnapshot) }
+      }
+      systemMonitor.onNotice = { [weak self] notice in
+        guard let self, self.monitoringLock, self.isScreenLocked else { return }
+        self.showNotice(notice)
+      }
+      systemMonitor.update(monitor)
+    }
+    updateLockPlayback(lockMediaSnapshot)
+  }
+
+  fileprivate func configureSystemSources() {
+    guard liveSourcesEnabled, isSurfaceAvailable, !isScreenLocked else { return }
+    systemMonitor.onChange = { [weak self] state in
+      guard let self, self.isSurfaceAvailable && !self.isScreenLocked else { return }
+      let previousProfile = self.activeProfile
+      self.systemState = state
+      self.islandRender.focused = state.focused
+      self.islandRender.focusProfile = state.focusProfile
+      self.islandRender.preferences = self.islandOptions
+      self.islandRender.remainingMinutes =
+        state.power?.external == false ? state.power?.remainingMinutes : nil
+      self.islandRender.outputKind = state.output?.kind
+      self.islandRender.decibels = state.output?.decibels
+      let model = self.preferences.island
+      if model.activeProfile != self.activeProfile { model.activeProfile = self.activeProfile }
+      if model.connectedDevices != state.devices { model.connectedDevices = state.devices }
+      if model.currentOutput != state.output?.name { model.currentOutput = state.output?.name }
+      if model.power != state.power { model.power = state.power }
+      if previousProfile != self.activeProfile {
+        if let notice = self.timeline.notice,
+          !notice.isAllowed(using: self.islandOptions, focused: state.focused)
+        {
+          self.timeline.clear(notify: false)
+        }
+        self.rotationCoordinator.setRotationEnabled(
+          self.preferences.isAutomaticRotationEnabled && !self.prioritizesWork)
+        self.applyFocusSelectionIfReady(changed: true)
+        self.updateCalendarActivity()
+      }
+      self.islandRender.outputName = state.output?.name
+      self.islandRender.outputLevel =
+        state.output?.adjustable == true
+        ? state.output?.volume.map(Double.init) : nil
+      self.preferences.island.handlesKeys = state.handlesKeys
+      self.preferences.island.brightnessAvailable = state.brightness != nil
+      self.renderSelectedSurface()
+    }
+    systemMonitor.onNotice = { [weak self] notice in self?.showNotice(notice) }
+    systemMonitor.onChime = { [weak self] in
+      guard let self, self.liveSourcesEnabled, !self.isScreenLocked, self.isSurfaceAvailable,
+        self.islandOptions.hourlyChime
+      else { return }
+      self.chimePlayer.play(.hour)
+    }
+    systemMonitor.canHandleKeys = { [weak self] in
+      guard let self, self.isSurfaceAvailable, !self.isScreenLocked,
+        self.surfaceNavigationCoordinator.state.level != .expanded,
+        !self.topSurfaceController.isKeyboardNavigationActive
+      else { return false }
+      return IslandDisplay.selected(IslandDisplay.current(), options: self.islandOptions).contains {
+        self.islandVisibility.allows($0.descriptor, options: self.islandOptions)
+      }
+    }
+    systemMonitor.update(preferences.island.options)
+    refreshIslandVisibility()
+    forecast.configure(islandOptions)
+    environmentRefresh?.cancel()
+    environmentRefresh = nil
+    if islandOptions.hideInFullscreen || islandOptions.hideInMissionControl {
+      environmentRefresh = Task { @MainActor [weak self] in
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .seconds(1), tolerance: .milliseconds(180)) } catch {
+            return
+          }
+          guard let self else { return }
+          if !self.surfaceNavigationCoordinator.state.availableComponents.isEmpty
+            || self.timeline.notice != nil || self.islandOptions.replaceSystemHUD
+          {
+            self.refreshIslandVisibility()
+          }
+        }
+      }
+    }
+  }
+
+  fileprivate func cancelIslandInteractions() {
+    visibilityScan?.cancel()
+    visibilityScan = nil
+    chimePlayer.stop()
+    systemMonitor.stop()
+    spectrum.stop()
+    journey.stop()
+    forecast.stop(keepingLockPermission: lockPresenter.shouldWatchWeatherPermission)
+    islandRender.weather = nil
+    environmentRefresh?.cancel()
+    environmentRefresh = nil
+    hoverExit?.cancel()
+    hoverExit = nil
+    calendarRefresh?.cancel()
+    calendarRefresh = nil
+    calendarDelivery?.cancel()
+    calendarDelivery = nil
+    cancelMeetingReturn()
+    timeline.clear(notify: false)
+    topSurfaceController.purgeSnapshots()
+    expandedChoice = nil
+    hoveredWing = false
+    surfaceGestureRecognizer.cancel()
+  }
+}

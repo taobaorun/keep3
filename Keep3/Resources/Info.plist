@@ -21,9 +21,17 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>仅在你启用增强播放控制后，Keep3 才会请求自动化权限来操作播放器。</string>
+	<string>启用浏览器标签定位并点击播放封面时，Keep3 通过自动化比对标签标题，切换到唯一匹配的标签页。标题仅在本机临时使用。基础播放控制无需授权。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>启用日历后，Keep3 会在本机显示未来 24 小时内的日程标题和时间。</string>
+	<string>Keep3 在本机显示近期日程和你浏览的月份，识别会议链接，并按需复查你关联到重点的日程。仅启用路程估算后读取地图坐标。</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>仅在启用耳机提醒时读取已连接的蓝牙音频设备名称和可用电量。</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>在启用实时波形时，分析当前播放器的输出电平。不录制麦克风，不保存或上传音频。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>仅在你开启自动定位天气或出发路线估算后使用当前位置。天气查询只发送取整后的大致位置。</string>
+	<key>NSLocationUsageDescription</key>
+	<string>仅在你开启自动定位天气或出发路线估算后使用当前位置。天气查询只发送取整后的大致位置。</string>
 	<key>SUAllowsAutomaticUpdates</key>
 	<true/>
 	<key>SUAutomaticallyUpdate</key>

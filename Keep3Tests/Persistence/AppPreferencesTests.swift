@@ -207,7 +207,9 @@ final class AppPreferencesTests: XCTestCase {
   }
 
   func testSettingsCategoriesPreserveVisualOrderAndExposeEventEntries() {
-    XCTAssertEqual(SettingsCategory.allCases.map(\.title), ["通用", "屏幕顶部", "交互", "正在播放", "日历"])
+    XCTAssertEqual(
+      SettingsCategory.allCases.map(\.title),
+      ["通用", "屏幕顶部", "交互", "正在播放", "日历", "系统提示", "设备与电量", "声音", "锁屏与天气", "使用指南", "权限中心"])
     XCTAssertEqual(
       SettingsCategory.allCases,
       [
@@ -216,6 +218,12 @@ final class AppPreferencesTests: XCTestCase {
         .interaction,
         .media,
         .calendar,
+        .systemAlerts,
+        .devices,
+        .sound,
+        .lockScreen,
+        .guide,
+        .permissions,
       ]
     )
   }

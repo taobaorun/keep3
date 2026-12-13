@@ -6,6 +6,68 @@ import XCTest
 final class CalendarSessionCoordinatorTests: XCTestCase {
   private let now = Date(timeIntervalSince1970: 2_000_000_000)
 
+  func testOngoingAndCalendarFiltersRunBeforeTheFiveEventLimit() async {
+    let provider = CalendarFixtureProvider(status: .fullAccess)
+    var options = IslandOptions()
+    options.showOngoing = false
+    options.calendarVisibility = ["private": .hidden, "small": .compact, "large": .expanded]
+    func scheduled(_ source: String, after seconds: TimeInterval) -> CalendarEvent {
+      CalendarEvent(
+        id: source, title: source, startDate: now.addingTimeInterval(seconds),
+        endDate: now.addingTimeInterval(7200), isAllDay: false,
+        source: .init(id: source, name: source, rgb: nil))
+    }
+    let ongoing = (0..<5).map { event("old-\($0)", start: -360, end: 1800) }
+    provider.eventsResult = .success(
+      ongoing + [
+        scheduled("private", after: 120),
+        scheduled("small", after: 240), scheduled("large", after: 360),
+        scheduled("both", after: 480),
+      ])
+    let coordinator = CalendarSessionCoordinator(provider: provider, now: { self.now })
+    coordinator.setPolicy(.init(options: options))
+    coordinator.setEnabled(true)
+    await provider.waitUntilQueryStarts()
+    await settle()
+    XCTAssertEqual(coordinator.compactEvents.map(\.id), ["small", "both"])
+    XCTAssertEqual(coordinator.state.events.map(\.id), ["large", "both"])
+    XCTAssertEqual(coordinator.sources.count, 4)
+    XCTAssertEqual(provider.lastPolicy?.estimatesTravel, false)
+    provider.status = .denied
+    coordinator.refresh()
+    await settle()
+    XCTAssertTrue(coordinator.compactEvents.isEmpty)
+    XCTAssertTrue(coordinator.sources.isEmpty)
+    XCTAssertTrue(coordinator.state.events.isEmpty)
+  }
+
+  func testDisablingRouteInvalidatesOutstandingCoordinateProjection() async {
+    let provider = CalendarFixtureProvider(status: .fullAccess)
+    var options = IslandOptions()
+    options.departureReminder = true
+    options.estimateTravel = true
+    let controller = CalendarSessionCoordinator(provider: provider, now: { self.now })
+    controller.setPolicy(.init(options: options))
+    provider.suspendsQueries = true
+    controller.setEnabled(true)
+    await provider.waitUntilQueryStarts()
+    XCTAssertEqual(provider.lastPolicy?.estimatesTravel, true)
+    let stale = CalendarEvent(
+      id: "stale", title: "stale", startDate: now.addingTimeInterval(200),
+      endDate: now.addingTimeInterval(350), isAllDay: false,
+      destination: .init(latitude: 20, longitude: 40))
+    provider.suspendsQueries = false
+    provider.eventsResult = .success([event("fresh", start: 240, end: 360)])
+    options.estimateTravel = false
+    controller.setPolicy(.init(options: options))
+    await provider.waitUntilQueryStarts(count: 2)
+    provider.resumeQuery(with: [stale])
+    await settle()
+    XCTAssertEqual(controller.state.events.map(\.id), ["fresh"])
+    XCTAssertNil(controller.compactEvents.first?.destination)
+    XCTAssertEqual(provider.lastPolicy?.estimatesTravel, false)
+  }
+
   func testEnablingNeverRequestsPermissionWithoutSettingsAction() async {
     let provider = CalendarFixtureProvider(status: .notDetermined)
     var states: [CalendarSessionState] = []
@@ -223,6 +285,7 @@ private final class CalendarFixtureProvider: CalendarEventProviding {
   var status: CalendarAuthorizationState
   var statusAfterRequest: CalendarAuthorizationState?
   var eventsResult: Result<[CalendarEvent], Error> = .success([])
+  var lastPolicy: CalendarReadPolicy?
   var suspendsQueries = false
   var requestError: CalendarFixtureError?
 
@@ -253,8 +316,10 @@ private final class CalendarFixtureProvider: CalendarEventProviding {
 
   func events(
     from _: Date,
-    through _: Date
+    through _: Date,
+    policy: CalendarReadPolicy
   ) async throws -> [CalendarEvent] {
+    lastPolicy = policy
     queryCount += 1
     if queryCount >= expectedQueryCount {
       queryStartContinuation?.resume()

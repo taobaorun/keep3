@@ -45,7 +45,10 @@ struct CalendarSettingsView: View {
             }
           }
 
-          Text("仅显示未来 24 小时内最多 5 项日程的标题和时间，不上传或保存。")
+          Text("速览显示未来 24 小时内最多 5 项日程。展开后点日历图标选日期，查看当天全部安排。")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Text("从日程的“更多操作”关联重点，会后可回到对应卡片。只在本机保存关联标识的散列和重点编号。日程内容仅在内存中使用，隐藏和静音仅限本次运行。")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
@@ -73,8 +76,9 @@ struct CalendarSettingsView: View {
   }
 
   private var previewState: CalendarSessionState {
-    if case .content = coordinator.state {
-      return coordinator.state
+    if coordinator.isAuthorized, case .content(_, let refreshing, let failure) = coordinator.state {
+      return .content(
+        events: coordinator.compactEvents, isRefreshing: refreshing, refreshFailure: failure)
     }
     let now = Date()
     return .content(

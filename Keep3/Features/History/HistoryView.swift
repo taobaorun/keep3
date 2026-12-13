@@ -55,6 +55,7 @@ struct HistoryView: View {
             .accessibilityIdentifier("history.backToEditor")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("history.empty")
       } else {
         Divider()
@@ -84,6 +85,7 @@ struct HistoryView: View {
     ) { result in
       handleExportResult(result)
     }
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("history.root")
   }
 

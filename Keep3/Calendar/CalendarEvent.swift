@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct CalendarEvent: Identifiable, Equatable, Sendable {
@@ -9,16 +10,30 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
   let startDate: Date
   let endDate: Date
   let isAllDay: Bool
+  let source: CalendarSource?
+  let meeting: MeetingLink?
+  let hasDestination: Bool
+  let destination: CalendarDestination?
+  var isStartReminder = false
 
   init(
     id: String,
     title: String,
     startDate: Date,
     endDate: Date,
-    isAllDay: Bool
+    isAllDay: Bool,
+    source: CalendarSource? = nil,
+    meeting: MeetingLink? = nil,
+    hasDestination: Bool = false,
+    destination: CalendarDestination? = nil
   ) {
-    let normalizedID = String(id.prefix(Self.maximumIdentifierLength))
-    self.id = normalizedID.isEmpty ? UUID().uuidString : normalizedID
+    if id.count > Self.maximumIdentifierLength {
+      // Two identifiers can share a long prefix. Keep their occurrence keys distinct.
+      let suffix = Data(SHA256.hash(data: Data(id.utf8))).base64EncodedString()
+      self.id = String(id.prefix(Self.maximumIdentifierLength - suffix.count)) + suffix
+    } else {
+      self.id = id.isEmpty ? UUID().uuidString : id
+    }
 
     let normalizedTitle = title.trimmingCharacters(
       in: .whitespacesAndNewlines
@@ -30,7 +45,16 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
     self.startDate = startDate
     self.endDate = max(endDate, startDate)
     self.isAllDay = isAllDay
+    self.source = source
+    self.meeting = meeting
+    self.hasDestination = hasDestination || destination != nil
+    self.destination = destination
   }
+}
+
+struct CalendarDestination: Equatable, Sendable {
+  let latitude: Double
+  let longitude: Double
 }
 
 enum CalendarAuthorizationState: Equatable, Sendable {
@@ -74,5 +98,12 @@ enum CalendarSessionState: Equatable, Sendable {
       .denied:
       false
     }
+  }
+}
+
+extension CalendarSessionState {
+  var hasReadableContent: Bool {
+    if case .content = self { return true }
+    return false
   }
 }

@@ -185,8 +185,7 @@ private actor CommandSender: MediaCommandSending {
 
   func send(
     _ action: MediaSurfaceAction,
-    to _: String,
-    capabilityRevision _: UInt64
+    to _: MediaCommandTarget
   ) -> MediaCommandDispatchResult {
     actions.append(action)
     return result
@@ -204,8 +203,7 @@ private actor SuspendedCommandSender: MediaCommandSending {
 
   func send(
     _: MediaSurfaceAction,
-    to _: String,
-    capabilityRevision _: UInt64
+    to _: MediaCommandTarget
   ) async -> MediaCommandDispatchResult {
     hasSent = true
     sentContinuation?.resume()

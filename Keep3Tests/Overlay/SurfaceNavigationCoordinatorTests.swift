@@ -161,6 +161,65 @@ final class SurfaceNavigationCoordinatorTests: XCTestCase {
     XCTAssertFalse(coordinator.isAvailable(.media))
   }
 
+  func testBackgroundMediaEndingKeepsTheExpandedCalendarOrCardInPlace() {
+    for component in [SurfaceComponentID.calendar, .priorities] {
+      let coordinator = SurfaceNavigationCoordinator()
+      coordinator.setAvailability(true, for: .priorities)
+      coordinator.setAvailability(true, for: .calendar)
+      coordinator.beginMediaSession("background")
+      coordinator.select(component)
+      coordinator.setHovering(true)
+      coordinator.setLevel(.expanded, cause: .pointer)
+      let previous = coordinator.state
+      coordinator.endMediaSession("background")
+      XCTAssertEqual(coordinator.state.selectedComponent, component)
+      XCTAssertEqual(coordinator.state.level, .expanded)
+      XCTAssertEqual(coordinator.state.selectionSource, .manual)
+      XCTAssertTrue(coordinator.userExpanded)
+      XCTAssertTrue(coordinator.state.isHovering)
+      XCTAssertEqual(coordinator.state.availableComponents, [.priorities, .calendar])
+      XCTAssertEqual(coordinator.state.generation, previous.generation + 1)
+    }
+  }
+
+  func testWorkFocusWaitsForHoverAndKeyboardThenRestoresLivePlayback() {
+    let coordinator = SurfaceNavigationCoordinator()
+    coordinator.setAvailability(true, for: .priorities)
+    coordinator.beginMediaSession("playing")
+    let normal = IslandOptions()
+    coordinator.setHovering(true)
+    XCTAssertFalse(coordinator.consumeFocusChange(changed: true, keyboardActive: false))
+    XCTAssertEqual(coordinator.state.selectedComponent, .media)
+    coordinator.setHovering(false)
+    XCTAssertTrue(coordinator.consumeFocusChange(changed: false, keyboardActive: false))
+    coordinator.chooseRestingActivity(
+      options: normal.resolved(for: .work), playing: true, calendarActive: false,
+      preferencesChanged: true)
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    coordinator.setLevel(.expanded, cause: .keyboard)
+    XCTAssertFalse(coordinator.consumeFocusChange(changed: true, keyboardActive: true))
+    coordinator.dismissExpansion()
+    XCTAssertFalse(coordinator.consumeFocusChange(changed: false, keyboardActive: true))
+    XCTAssertTrue(coordinator.consumeFocusChange(changed: false, keyboardActive: false))
+    coordinator.chooseRestingActivity(
+      options: normal, playing: true, calendarActive: false, preferencesChanged: true)
+    XCTAssertEqual(coordinator.state.selectedComponent, .media)
+    XCTAssertFalse(coordinator.consumeFocusChange(changed: false, keyboardActive: false))
+  }
+
+  func testAChoiceMadeAfterFocusChangesWinsWhenThePanelCloses() {
+    let coordinator = SurfaceNavigationCoordinator()
+    coordinator.setAvailability(true, for: .priorities)
+    coordinator.setAvailability(true, for: .calendar)
+    coordinator.beginMediaSession("playing")
+    coordinator.setLevel(.expanded, cause: .pointer)
+    XCTAssertFalse(coordinator.consumeFocusChange(changed: true, keyboardActive: false))
+    coordinator.select(.calendar)
+    coordinator.dismissExpansion()
+    XCTAssertFalse(coordinator.consumeFocusChange(changed: false, keyboardActive: false))
+    XCTAssertEqual(coordinator.state.selectedComponent, .calendar)
+  }
+
   func testSameMediaSessionRecoveryPreservesManualPrioritiesSelection() {
     let coordinator = SurfaceNavigationCoordinator()
     coordinator.setAvailability(true, for: .priorities)

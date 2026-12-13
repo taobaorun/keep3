@@ -644,6 +644,13 @@ final class Keep3UITests: XCTestCase {
       next.waitForExistence(timeout: 4),
       app.debugDescription
     )
+    XCTAssertFalse(app.descendants(matching: .any)["media.returnToFocus"].exists)
+    XCTAssertFalse(app.buttons["回到重点"].exists)
+    let previous = app.descendants(matching: .any)["media.action.previous"]
+    let play = app.descendants(matching: .any)["media.action.playPause"]
+    XCTAssertTrue(previous.exists && play.exists)
+    XCTAssertEqual(
+      play.frame.midX - previous.frame.midX, next.frame.midX - play.frame.midX, accuracy: 1)
     XCTAssertFalse(app.buttons["overlay.keep3"].exists)
     next.click()
     XCTAssertTrue(
@@ -707,7 +714,7 @@ final class Keep3UITests: XCTestCase {
     XCTAssertTrue(app.buttons["overlay.compact"].label.contains("Calendar Fallback"))
   }
 
-  func testPausingKeepsPlayerUntilExplicitReturnResumesRotation() throws {
+  func testPausedPlayerCanCycleBackToPrioritiesAndResumeRotation() throws {
     try launchIsolatedApp(
       mediaFixture: true,
       surfaceLevel: "compact",
@@ -723,9 +730,15 @@ final class Keep3UITests: XCTestCase {
       app.descendants(matching: .any)["media.action.playPause"]
     XCTAssertTrue(pause.waitForExistence(timeout: 4))
     pause.click()
-    let back = app.buttons["media.returnToFocus"]
-    XCTAssertTrue(back.waitForExistence(timeout: 2))
-    back.click()
+    let paused = expectation(for: NSPredicate(format: "label == %@", "播放"), evaluatedWith: pause)
+    wait(for: [paused], timeout: 4)
+    XCTAssertFalse(app.descendants(matching: .any)["media.returnToFocus"].exists)
+    pause.rightClick()
+    let cycle = app.menuItems["切换内容"]
+    XCTAssertTrue(cycle.waitForExistence(timeout: 3))
+    cycle.click()
+    XCTAssertTrue(app.buttons["overlay.openItem"].waitForExistence(timeout: 3))
+    app.textFields["editor.title"].hover()
 
     let compactFocus = app.buttons["overlay.compact"]
     XCTAssertTrue(compactFocus.waitForExistence(timeout: 4))
@@ -741,10 +754,346 @@ final class Keep3UITests: XCTestCase {
     wait(for: [rotated], timeout: 32)
   }
 
+  func testMouseExitClosesPointerExpansionWhileKeep3IsActive() throws {
+    try launchIsolatedApp(
+      surfaceLevel: "compact", existingTitles: ["Hover and click"])
+    defer { cleanUpIsolatedApp() }
+    let compact = app.buttons["overlay.compact"]
+    let title = app.textFields["editor.title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 4))
+    XCTAssertTrue(compact.waitForExistence(timeout: 4))
+    compact.hover()
+    compact.click()
+    XCTAssertTrue(app.buttons["overlay.openItem"].waitForExistence(timeout: 3))
+    title.hover()
+    XCTAssertTrue(compact.waitForExistence(timeout: 3))
+  }
+
+  func testIslandDuoMaintainsTransportAndSwitchesToCalendar() throws {
+    try launchIsolatedApp(
+      mediaFixture: true, expandedSurface: true, calendarFixture: true,
+      calendarEnabled: true, existingTitles: ["Focus remains available"])
+    defer { cleanUpIsolatedApp() }
+    let both = app.descendants(matching: .any)["island.pair"]
+    XCTAssertTrue(both.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(app.buttons["island.pair.event"].label.contains("UI Fixture Event"))
+    let toggle = app.descendants(matching: .any)["media.action.playPause"]
+    XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+    toggle.click()
+    let paused = expectation(for: NSPredicate(format: "label == %@", "播放"), evaluatedWith: toggle)
+    wait(for: [paused], timeout: 4)
+    XCTAssertTrue(both.exists)
+    XCTAssertTrue(app.buttons["island.pair.event"].label.contains("UI Fixture Event"))
+    toggle.click()
+    let playing = expectation(for: NSPredicate(format: "label == %@", "暂停"), evaluatedWith: toggle)
+    wait(for: [playing], timeout: 4)
+    XCTAssertTrue(both.exists)
+    let next = app.descendants(matching: .any)["media.action.next"]
+    XCTAssertTrue(next.waitForExistence(timeout: 2), app.debugDescription)
+    next.click()
+    XCTAssertTrue(app.staticTexts["Keep3 Fixture 2"].waitForExistence(timeout: 3))
+    app.buttons["单独查看日历"].click()
+    XCTAssertTrue(app.descendants(matching: .any)["calendar.expanded"].waitForExistence(timeout: 2))
+    XCTAssertFalse(both.exists)
+    XCTAssertTrue(app.buttons["calendar.join"].waitForExistence(timeout: 2), app.debugDescription)
+  }
+
+  func testIslandNoticePreviewExpiresWithoutLosingPriority() throws {
+    try launchIsolatedApp(surfaceLevel: "compact", existingTitles: ["Keep this priority"])
+    defer { cleanUpIsolatedApp() }
+    openSettings()
+    openSettingsCategory("systemAlerts")
+    let preview = app.buttons["island.preview.battery.100percent.bolt"]
+    XCTAssertTrue(preview.waitForExistence(timeout: 3), app.debugDescription)
+    preview.click()
+    let notice = app.descendants(matching: .any)["island.notice"]
+    XCTAssertTrue(notice.waitForExistence(timeout: 2), app.debugDescription)
+    XCTAssertTrue(notice.waitForNonExistence(timeout: 7))
+    let priority = app.buttons["overlay.compact"]
+    XCTAssertTrue(priority.waitForExistence(timeout: 2))
+    XCTAssertTrue(priority.label.contains("Keep this priority"))
+  }
+
+  func testIslandSettingsAndPrivacyStartOptInAndRememberHover() throws {
+    try launchIsolatedApp(existingTitles: ["Offline"])
+    defer { cleanUpIsolatedApp() }
+    openSettings()
+    openSettingsCategory("interaction")
+    let hover = app.checkBoxes["island.hover"]
+    XCTAssertTrue(hover.waitForExistence(timeout: 2))
+    XCTAssertEqual(valueDescription(of: hover), "0")
+    hover.click()
+    openSettingsCategory("systemAlerts")
+    XCTAssertEqual(valueDescription(of: app.checkBoxes["island.volume"]), "0")
+    openSettingsCategory("lockScreen")
+    XCTAssertEqual(valueDescription(of: app.checkBoxes["island.lock"]), "0")
+    XCTAssertEqual(valueDescription(of: app.checkBoxes["island.weather"]), "0")
+    app.buttons["island.previewLock"].click()
+    let sample = app.descendants(matching: .any)["island.lockSummary"]
+    XCTAssertTrue(sample.waitForExistence(timeout: 2))
+    XCTAssertTrue(sample.waitForNonExistence(timeout: 6))
+    XCTAssertEqual(valueDescription(of: app.checkBoxes["island.lock"]), "0")
+    XCTAssertFalse(app.staticTexts["island.lockStatus"].exists)
+    app.terminate()
+    app.launch()
+    openSettings()
+    openSettingsCategory("interaction")
+    XCTAssertTrue(hover.waitForExistence(timeout: 2))
+    XCTAssertEqual(valueDescription(of: hover), "1")
+  }
+
+  func testLockStylePlayerAndIndependentCuesCanBeConfigured() throws {
+    try launchIsolatedApp(existingTitles: ["Private card stays on the desktop"])
+    defer { cleanUpIsolatedApp() }
+    openSettings()
+    openSettingsCategory("lockScreen")
+    let enabled = app.checkBoxes["island.lock"]
+    XCTAssertTrue(enabled.waitForExistence(timeout: 3))
+    XCTAssertEqual(valueDescription(of: enabled), "0")
+    enabled.click()
+    let details = app.checkBoxes["island.lock.artwork"]
+    let lock = app.checkBoxes["island.lock.sound.lock"]
+    let unlock = app.checkBoxes["island.lock.sound.unlock"]
+    XCTAssertTrue(details.waitForExistence(timeout: 2))
+    XCTAssertFalse(details.isEnabled)
+    let frost = app.radioButtons["磨砂"]
+    XCTAssertTrue(frost.waitForExistence(timeout: 3))
+    frost.click()
+    app.checkBoxes["island.lock.player"].click()
+    XCTAssertTrue(details.isEnabled)
+    details.click()
+    XCTAssertEqual(valueDescription(of: lock), "0")
+    XCTAssertEqual(valueDescription(of: unlock), "0")
+    lock.click()
+    XCTAssertEqual(valueDescription(of: lock), "1")
+    XCTAssertEqual(valueDescription(of: unlock), "0")
+    XCTAssertTrue(app.buttons["island.lock.listen.lock"].exists)
+    XCTAssertTrue(app.buttons["island.lock.listen.unlock"].exists)
+    app.terminate()
+    app.launch()
+    openSettings()
+    openSettingsCategory("lockScreen")
+    XCTAssertTrue(enabled.waitForExistence(timeout: 3))
+    XCTAssertEqual(valueDescription(of: lock), "1")
+    XCTAssertEqual(valueDescription(of: unlock), "0")
+    XCTAssertEqual(valueDescription(of: details), "1")
+    XCTAssertEqual(valueDescription(of: frost), "1")
+    app.buttons["island.previewLock"].click()
+    let status = app.descendants(matching: .any)["island.lockSummary"]
+    let music = app.descendants(matching: .any)["island.lock.music"]
+    XCTAssertTrue(status.waitForExistence(timeout: 2))
+    XCTAssertTrue(music.waitForExistence(timeout: 1))
+    XCTAssertLessThan(status.frame.maxY, music.frame.minY)
+    XCTAssertTrue(music.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["overlay.compact"].waitForExistence(timeout: 3))
+  }
+
+  func testHandsOnGuideAndPermissionPageDoNotEnableFeatures() throws {
+    try launchIsolatedApp(existingTitles: ["One priority"])
+    defer { cleanUpIsolatedApp() }
+    openSettings()
+    app.buttons["settings.practice"].click()
+    for index in [0, 1, 2, 3, 3] {
+      let button = app.buttons["guide.step.\(index)"]
+      XCTAssertTrue(button.waitForExistence(timeout: 3))
+      button.click()
+    }
+    XCTAssertTrue(app.staticTexts["练习完成"].waitForExistence(timeout: 2))
+    app.buttons["guide.permissions"].click()
+    XCTAssertTrue(app.buttons["permissions.refresh"].waitForExistence(timeout: 3))
+    openSettingsCategory("devices")
+    XCTAssertEqual(valueDescription(of: app.checkBoxes["devices.routes"]), "0")
+    XCTAssertEqual(valueDescription(of: app.checkBoxes["devices.alerts"]), "0")
+    app.buttons["devices.preview"].click()
+    let sample = app.descendants(matching: .any)["island.notice"]
+    XCTAssertTrue(sample.waitForExistence(timeout: 3))
+    XCTAssertEqual(valueDescription(of: app.checkBoxes["devices.alerts"]), "0")
+  }
+
+  func testSoundSelectionAndBrightnessSettingsSurviveRelaunch() throws {
+    try launchIsolatedApp(existingTitles: ["One priority"])
+    defer { cleanUpIsolatedApp() }
+    openSettings()
+    openSettingsCategory("sound")
+    let enabled = app.checkBoxes["sound.enabled"]
+    let battery = app.checkBoxes["sound.battery"]
+    let calendar = app.checkBoxes["sound.calendar"]
+    XCTAssertTrue(enabled.waitForExistence(timeout: 3))
+    XCTAssertFalse(battery.isEnabled)
+    enabled.click()
+    battery.click()
+    XCTAssertEqual(valueDescription(of: battery), "0")
+    XCTAssertEqual(valueDescription(of: calendar), "1")
+    openSettingsCategory("systemAlerts")
+    let link = app.checkBoxes["island.linkAdjustments"]
+    XCTAssertEqual(valueDescription(of: link), "1")
+    link.click()
+    XCTAssertTrue(
+      app.descendants(matching: .any)["island.gaugeSelection"].waitForExistence(timeout: 2))
+    app.terminate()
+    app.launch()
+    openSettings()
+    openSettingsCategory("sound")
+    XCTAssertEqual(valueDescription(of: enabled), "1")
+    XCTAssertEqual(valueDescription(of: battery), "0")
+    openSettingsCategory("systemAlerts")
+    XCTAssertEqual(valueDescription(of: link), "0")
+  }
+
+  func testLockControlsRequireConsentAndRemainIndependentOfVolume() throws {
+    try launchIsolatedApp(existingTitles: ["One priority"])
+    defer { cleanUpIsolatedApp() }
+    openSettings()
+    openSettingsCategory("lockScreen")
+    app.checkBoxes["island.lock"].click()
+    app.checkBoxes["island.lock.player"].click()
+    let playback = app.checkBoxes["island.lock.controls"]
+    let output = app.checkBoxes["island.lock.volume"]
+    XCTAssertTrue(playback.waitForExistence(timeout: 3))
+    XCTAssertEqual(valueDescription(of: playback), "0")
+    playback.click()
+    let cancel = app.windows["Keep3 设置"].sheets.firstMatch.buttons["取消"]
+    XCTAssertTrue(cancel.waitForExistence(timeout: 3))
+    cancel.click()
+    XCTAssertEqual(valueDescription(of: playback), "0")
+    playback.click()
+    let allow = app.windows["Keep3 设置"].sheets.firstMatch.buttons["允许"]
+    XCTAssertTrue(allow.waitForExistence(timeout: 3))
+    allow.click()
+    XCTAssertTrue(output.waitForExistence(timeout: 3))
+    XCTAssertEqual(valueDescription(of: playback), "1")
+    XCTAssertEqual(valueDescription(of: output), "0")
+    playback.click()
+    XCTAssertFalse(output.exists)
+  }
+
+  func testCalendarMonthNavigationAndMeetingLinkAreInteractive() throws {
+    try launchIsolatedApp(
+      mediaFixture: true, expandedSurface: true, calendarFixture: true,
+      calendarEnabled: true, existingTitles: ["Prepare the launch"])
+    defer { cleanUpIsolatedApp() }
+    let calendar = app.buttons["单独查看日历"]
+    XCTAssertTrue(calendar.waitForExistence(timeout: 6))
+    calendar.click()
+    let more = app.buttons["calendar.more"]
+    XCTAssertTrue(more.waitForExistence(timeout: 3))
+    more.click()
+    let link = app.buttons["calendar.link"]
+    XCTAssertTrue(link.waitForExistence(timeout: 3), app.debugDescription)
+    link.click()
+    let priority = app.buttons["calendar.priority"]
+    XCTAssertTrue(priority.waitForExistence(timeout: 3))
+    XCTAssertTrue(priority.label.contains("Prepare the launch"))
+    priority.click()
+    XCTAssertTrue(
+      app.buttons["calendar.openEvent"].label.contains("Prepare the launch"), app.debugDescription)
+    let toggle = app.buttons["calendar.toggleMonth"]
+    toggle.click()
+    let month = app.descendants(matching: .any)["calendar.month"]
+    XCTAssertTrue(month.waitForExistence(timeout: 3))
+    app.buttons["calendar.nextMonth"].click()
+    let day = app.buttons["calendar.day.8"]
+    XCTAssertTrue(day.waitForExistence(timeout: 3))
+    day.click()
+    XCTAssertTrue(day.isSelected || day.value as? String == "1", app.debugDescription)
+    app.buttons["calendar.today"].click()
+    toggle.click()
+    XCTAssertTrue(more.waitForExistence(timeout: 3))
+    more.click()
+    app.buttons["calendar.hide"].click()
+    XCTAssertTrue(app.buttons["calendar.undoHide"].waitForExistence(timeout: 3))
+    app.buttons["calendar.undoHide"].click()
+    XCTAssertTrue(more.waitForExistence(timeout: 3))
+  }
+
+  func testRestoringArchivedPriorityRestoresItsLinkedMeeting() throws {
+    try launchIsolatedApp(
+      mediaFixture: true, expandedSurface: true, calendarFixture: true,
+      calendarEnabled: true, existingTitles: ["Review launch"])
+    defer { cleanUpIsolatedApp() }
+    let calendar = app.buttons["单独查看日历"]
+    XCTAssertTrue(calendar.waitForExistence(timeout: 6))
+    calendar.click()
+    let more = app.buttons["calendar.more"]
+    XCTAssertTrue(more.waitForExistence(timeout: 3))
+    more.click()
+    app.buttons["calendar.link"].click()
+    app.buttons["calendar.priority"].click()
+    let card = app.buttons["editor.item.1"]
+    let linked = app.buttons["editor.unlinkMeeting"]
+    let title = app.textFields["editor.title"]
+    if !title.exists { card.click() }
+    XCTAssertTrue(linked.waitForExistence(timeout: 3), app.debugDescription)
+    XCTAssertTrue(linked.label.contains("UI Fixture Event"))
+    XCTAssertFalse(
+      String(decoding: try Data(contentsOf: stateFileURL()), as: UTF8.self).contains(
+        "UI Fixture Event"))
+    pullFirstCard()
+    let undo = app.buttons["editor.undoArchive"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 3))
+    XCTAssertFalse(linked.exists)
+    undo.click()
+    if !title.waitForExistence(timeout: 1) { card.click() }
+    XCTAssertTrue(linked.waitForExistence(timeout: 3), app.debugDescription)
+    XCTAssertTrue(linked.label.contains("UI Fixture Event"))
+    linked.click()
+    XCTAssertTrue(linked.waitForNonExistence(timeout: 3))
+  }
+
+  func testWelcomeTourCanBeOpenedAndDismissedWithoutStartingMedia() throws {
+    try launchIsolatedApp(normalLaunch: true)
+    defer { cleanUpIsolatedApp() }
+    let entry = app.buttons["editor.tryGestures"]
+    XCTAssertTrue(entry.waitForExistence(timeout: 3))
+    entry.click()
+    let sheet = app.windows["Keep3"].sheets.firstMatch
+    let start = sheet.buttons["开始写重点"]
+    XCTAssertTrue(start.waitForExistence(timeout: 3))
+    let first = sheet.buttons["guide.step.0"]
+    XCTAssertTrue(first.waitForExistence(timeout: 3), app.debugDescription)
+    first.click()
+    start.click()
+    XCTAssertTrue(start.waitForNonExistence(timeout: 3))
+    XCTAssertTrue(app.textFields["editor.newItemTitle"].exists)
+    XCTAssertFalse(app.buttons["media.compact"].exists)
+    XCTAssertFalse(entry.exists)
+  }
+
+  func testLockPlayerSamplerWorksWhileRealControlsStayOff() throws {
+    try launchIsolatedApp(existingTitles: ["Local only"])
+    defer { cleanUpIsolatedApp() }
+    openSettings()
+    openSettingsCategory("lockScreen")
+    let sample = app.buttons["island.lock.sample"]
+    XCTAssertTrue(sample.waitForExistence(timeout: 2))
+    sample.click()
+    let play = app.descendants(matching: .any)["island.lock.control.toggle"]
+    XCTAssertTrue(play.waitForExistence(timeout: 3), app.debugDescription)
+    let original = play.label
+    play.click()
+    XCTAssertNotEqual(play.label, original)
+    app.descendants(matching: .any)["island.lock.control.next"].click()
+    XCTAssertTrue(app.staticTexts["来信"].waitForExistence(timeout: 2))
+    let volume = app.descendants(matching: .any)["island.lock.control.volume"]
+    let seek = app.descendants(matching: .any)["island.lock.control.seek"]
+    for slider in [volume, seek] {
+      XCTAssertTrue(slider.waitForExistence(timeout: 3))
+      let before = valueDescription(of: slider)
+      slider.coordinate(withNormalizedOffset: .init(dx: 0.84, dy: 0.5)).click()
+      XCTAssertNotEqual(
+        valueDescription(of: slider), before,
+        "Expected a changed slider value for \(slider.debugDescription)")
+    }
+    sample.click()
+    XCTAssertEqual(valueDescription(of: app.checkBoxes["island.lock"]), "0")
+    XCTAssertFalse(app.checkBoxes["island.lock.controls"].exists)
+  }
+
   private func launchIsolatedApp(
     mediaFixture: Bool = false,
     expandedSurface: Bool = false,
     calendarFixture: Bool = false,
+    calendarEnabled: Bool = false,
     updateFixture: Bool = false,
     surfaceLevel: String? = nil,
     exportFailureFixture: Bool = false,
@@ -776,6 +1125,9 @@ final class Keep3UITests: XCTestCase {
     }
     app = XCUIApplication()
     app.launchEnvironment["KEEP3_UI_TEST_NORMAL_LAUNCH"] = normalLaunch.description
+    if Bundle.main.bundleIdentifier?.contains("IslandValidation") == true {
+      app.launchEnvironment["KEEP3_UI_TEST_SEPARATE_SURFACE"] = "true"
+    }
     app.launchEnvironment["KEEP3_UI_TEST_STATE_PATH"] =
       stateFileURL.path
     app.launchEnvironment["KEEP3_UI_TEST_DEFAULTS_SUITE"] = defaultsSuiteName
@@ -785,7 +1137,7 @@ final class Keep3UITests: XCTestCase {
       app.launchEnvironment["KEEP3_UI_TEST_MEDIA_FIXTURE"] = "playing"
     }
     app.launchEnvironment["KEEP3_UI_TEST_CALENDAR_ENABLED"] =
-      false.description
+      (calendarEnabled && calendarFixture).description
     app.launchEnvironment["KEEP3_UI_TEST_UPDATE_FIXTURE"] =
       updateFixture.description
     app.launchEnvironment["KEEP3_UI_TEST_EXPORT_FAILURE"] =

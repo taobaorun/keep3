@@ -281,6 +281,29 @@ final class MediaSurfacePresentationTests: XCTestCase {
     )
   }
 
+  func testItemButtonsNeverApplyToReplacementOrCollapsedViews() {
+    func card(
+      revision: UInt64 = 1, expanded: Bool = true,
+      preference: MediaSecondaryAction = .favorite,
+      source: String = "dev.keep3.example", title: String = "Song", progress: Double = 20
+    ) -> MediaSurfacePayload {
+      payload(
+        contentRevision: revision, isExpanded: expanded, duration: 120, progress: progress,
+        capabilities: [.playPause, .favorite, .repeatOne], secondaryAction: preference,
+        sourceBundleIdentifier: source, title: title)
+    }
+    let original = card()
+    XCTAssertTrue(original.matchesItemButton(.favorite, current: card(progress: 25)))
+    XCTAssertFalse(original.matchesItemButton(.favorite, current: card(revision: 2)))
+    XCTAssertFalse(original.matchesItemButton(.favorite, current: card(expanded: false)))
+    XCTAssertFalse(original.matchesItemButton(.favorite, current: card(title: "New")))
+    XCTAssertFalse(original.matchesItemButton(.favorite, current: card(source: "dev.keep3.other")))
+    let repeatButton = card(preference: .repeatOne)
+    XCTAssertFalse(original.matchesItemButton(.favorite, current: repeatButton))
+    XCTAssertFalse(original.matchesItemButton(.repeatOne, current: original))
+    XCTAssertTrue(repeatButton.matchesItemButton(.repeatOne, current: repeatButton))
+  }
+
   func testCopySourceRequiresValidatedPublicHTTPSURL() {
     let copyable = MediaSurfacePresentation(
       payload: payload(
@@ -379,6 +402,44 @@ final class MediaSurfacePresentationTests: XCTestCase {
     XCTAssertEqual(visible.applicationName, "网易云音乐")
   }
 
+  func testSubtitleRespectsTitleExtrasWhenArtistIsMissing() {
+    let hidden = MediaSurfacePresentation(payload: payload(artist: nil))
+    let shown = MediaSurfacePresentation(payload: payload(showsMediaTitleExtras: true, artist: nil))
+    let untitled = MediaSurfacePresentation(
+      payload: payload(title: nil, artist: nil, playbackState: .paused))
+    XCTAssertEqual(hidden.subtitle, "正在播放")
+    XCTAssertEqual(shown.subtitle, "网易云音乐")
+    XCTAssertEqual(untitled.title, "网易云音乐")
+    XCTAssertEqual(untitled.subtitle, "已暂停")
+  }
+
+  func testReturningToCompactMediaKeepsTheAccessibilityFocusOwner() throws {
+    let closed = TopSurfacePanelContent.media(payload())
+    let expanded = TopSurfacePanelContent.media(payload(isExpanded: true))
+    let action = SurfaceAccessibilityNavigationAction.expandedRetreat(for: .media)
+    XCTAssertEqual(action.focusDestination, .compactMedia)
+    XCTAssertEqual(closed.containerIdentity, expanded.containerIdentity)
+    XCTAssertNotEqual(closed.transitionIdentity, expanded.transitionIdentity)
+    let calendar = TopSurfacePanelContent.calendar(
+      .init(state: .loading, level: .expanded, revision: 1))
+    XCTAssertNotEqual(calendar.containerIdentity, closed.containerIdentity)
+  }
+
+  func testOnlyVisibleWaveformsRequestThePlayingSource() {
+    var render = IslandRenderOptions()
+    render.preferences.useLiveAudio = true
+    let closed = TopSurfacePanelContent.media(payload())
+    let inline = TopSurfacePanelContent.media(payload(isExpanded: true))
+    let full = TopSurfacePanelContent.media(payload(isExpanded: true, duration: 131, progress: 20))
+    func source(_ content: TopSurfacePanelContent) -> String? {
+      content.audioSource(render: render, visible: true, reducedMotion: false)
+    }
+    XCTAssertEqual(source(closed), "com.netease.163music")
+    XCTAssertNil(source(inline))
+    XCTAssertEqual(source(full), "com.netease.163music")
+    XCTAssertEqual(source(closed), "com.netease.163music")
+  }
+
   func testInactivePlayerUsesItsApplicationNameWhenTrackMetadataIsAbsent() {
     let presentation = MediaSurfacePresentation(
       payload: payload(
@@ -391,7 +452,7 @@ final class MediaSurfacePresentationTests: XCTestCase {
     XCTAssertFalse(presentation.isPlaying)
   }
 
-  func testNotchedCompactWaveformMatchesTheAlcoveEnvelope() {
+  func testNotchedCompactWaveformFitsSixBarsWithinItsBounds() {
     let style = MediaWaveformStyle.notchedCompact
 
     XCTAssertEqual(style.barCount, 6)
@@ -432,23 +493,15 @@ final class MediaSurfacePresentationTests: XCTestCase {
     XCTAssertEqual(notched.scalarSeed, expanded.scalarSeed)
   }
 
-  func testExpandedLayoutMatchesTheAlcoveSpacing() {
+  func testExpandedMediaInsetsAndControlSpacingAt344Points() {
     let metrics = MediaExpandedLayoutMetrics(surfaceWidth: 344)
-    let expectedCenters: [CGFloat] = [
-      40.8, 106.4, 172, 237.6, 303.2,
-    ]
 
     XCTAssertEqual(metrics.horizontalInset, 22, accuracy: 0.001)
     XCTAssertEqual(metrics.progressTrackLeadingEdge, 58, accuracy: 0.001)
     XCTAssertEqual(metrics.progressTrackHeight, 4, accuracy: 0.001)
     XCTAssertEqual(metrics.progressHitTargetHeight, 14, accuracy: 0.001)
-    XCTAssertEqual(metrics.controlCenters.count, expectedCenters.count)
-    for (actual, expected) in zip(
-      metrics.controlCenters,
-      expectedCenters
-    ) {
-      XCTAssertEqual(actual, expected, accuracy: 0.001)
-    }
+    XCTAssertEqual(metrics.controlsHorizontalInset, 18, accuracy: 0.001)
+    XCTAssertEqual(metrics.transportSpacing, 61.6, accuracy: 0.001)
     XCTAssertEqual(metrics.bottomInset, 22, accuracy: 0.001)
   }
 
@@ -501,6 +554,7 @@ final class MediaSurfacePresentationTests: XCTestCase {
     publicShareURL: String? = nil,
     showsMediaTitleExtras: Bool = false,
     title: String? = "Track",
+    artist: String? = "Artist",
     artworkData: Data? = nil,
     playbackState: MediaPlaybackState = .playing,
     trackPeek: MediaTrackPeek? = nil
@@ -510,7 +564,7 @@ final class MediaSurfacePresentationTests: XCTestCase {
         sessionID: "session-1",
         sourceBundleIdentifier: sourceBundleIdentifier,
         title: title,
-        artist: "Artist",
+        artist: artist,
         album: "Album",
         applicationName: "网易云音乐",
         publicShareURL: publicShareURL,
@@ -519,7 +573,10 @@ final class MediaSurfacePresentationTests: XCTestCase {
         duration: duration,
         progress: progress,
         progressSampleDate: progressSampleDate,
-        capabilities: capabilities.map(\.rawValue)
+        capabilities: capabilities.map(\.rawValue),
+        metadata: .init(
+          isFavorite: capabilities.contains(.favorite) ? false : nil,
+          repeatMode: capabilities.contains(.repeatOne) ? .off : nil)
       )
     )
     return MediaSurfacePayload(

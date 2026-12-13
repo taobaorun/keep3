@@ -9,10 +9,12 @@ protocol MediaSessionProviding: AnyObject, Sendable {
 }
 
 protocol MediaSessionAdapter: MediaSessionProviding, MediaCommandSending {
+  func selectSource(_ source: MediaPlaybackSource) async
   func refreshWorkspaceContext() async
 }
 
 extension MediaSessionAdapter {
+  func selectSource(_ source: MediaPlaybackSource) async {}
   func refreshWorkspaceContext() async {}
 }
 

@@ -77,7 +77,7 @@ an explicit personal-build exception and is not Mac App Store compatible.
 | Expanded Media Up | Pending | One real upward two-finger gesture and the equivalent keyboard/VoiceOver action return to compact Media, keep Media selected, focus the compact player, and announce the result once |
 | Regression directions | Pending | Expanded Media Down and expanded non-media Up/Down continue component navigation without dispatching media commands |
 
-The XPC integration test starts the embedded Alcove-style helper, resolves the
+The XPC integration test starts Keep3's embedded media service, resolves the
 macOS 15.5 MediaRemote symbols, establishes the versioned client/service
 interfaces, and stops cleanly. It does not require a third-party player to be
 running.

@@ -35,6 +35,7 @@ struct ProviderAutomationTarget: Equatable, Sendable {
 }
 
 enum AutomationPermissionOutcome: Equatable, Sendable {
+  case notRequested
   case granted
   case denied
   case revoked
@@ -148,11 +149,17 @@ struct ProviderEnrichmentService: Sendable {
   }
 }
 
-private struct SystemAutomationPermissionRequester:
+struct SystemAutomationPermissionRequester:
   AutomationPermissionRequesting
 {
   func requestPermission(
     for target: ProviderAutomationTarget
+  ) -> AutomationPermissionOutcome {
+    Self.permission(for: target, prompt: true)
+  }
+
+  static func permission(
+    for target: ProviderAutomationTarget, prompt: Bool
   ) -> AutomationPermissionOutcome {
     guard let identifierData = target.bundleIdentifier.data(using: .utf8)
     else {
@@ -177,13 +184,17 @@ private struct SystemAutomationPermissionRequester:
       &address,
       AEEventClass(target.eventClass),
       AEEventID(target.eventID),
-      true
+      prompt
     )
     switch status {
     case noErr:
       return .granted
     case OSStatus(errAEEventNotPermitted):
       return .denied
+    case OSStatus(errAEEventWouldRequireUserConsent):
+      return .notRequested
+    case OSStatus(errAETimeout):
+      return .timedOut
     case OSStatus(procNotFound):
       return .providerNotRunning
     default:

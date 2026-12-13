@@ -6,6 +6,12 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
   case interaction
   case media
   case calendar
+  case systemAlerts
+  case devices
+  case sound
+  case lockScreen
+  case guide
+  case permissions
 
   var id: String { rawValue }
 
@@ -16,6 +22,12 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
     case .interaction: "交互"
     case .media: "正在播放"
     case .calendar: "日历"
+    case .systemAlerts: "系统提示"
+    case .devices: "设备与电量"
+    case .sound: "声音"
+    case .guide: "使用指南"
+    case .permissions: "权限中心"
+    case .lockScreen: "锁屏与天气"
     }
   }
 
@@ -26,6 +38,12 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
     case .interaction: "hand.tap"
     case .media: "music.note"
     case .calendar: "calendar"
+    case .systemAlerts: "dial.medium"
+    case .devices: "headphones"
+    case .sound: "waveform"
+    case .guide: "hand.tap"
+    case .permissions: "checkmark.shield"
+    case .lockScreen: "lock"
     }
   }
 }

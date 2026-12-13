@@ -55,6 +55,7 @@ struct TopSurfaceContent: Equatable, Sendable {
   let isHovered: Bool
   let navigationContext: SurfaceNavigationContext
   var appearance: SurfaceAppearance = .default
+  var linkedMeeting: CalendarLinkedMeeting?
 
   let presentationRevision: UInt64
 
@@ -71,7 +72,7 @@ struct TopSurfaceContent: Equatable, Sendable {
   }
 
   var expandedContentClass: FocusExpandedContentClass {
-    displayDetails == nil && displaySubitems.isEmpty
+    displayDetails == nil && displaySubitems.isEmpty && linkedMeeting == nil
       ? .titleOnly : .supportingContent
   }
 

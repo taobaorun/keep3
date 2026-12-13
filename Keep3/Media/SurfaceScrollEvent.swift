@@ -8,7 +8,13 @@ enum SurfaceScrollMomentumPhase: Equatable, Sendable {
   case ended
 }
 
+enum SurfaceInputSource: Equatable, Sendable {
+  case trackpad
+  case keyboard
+}
+
 struct SurfaceScrollEvent: Equatable, Sendable {
+  let source: SurfaceInputSource
   let deltaX: CGFloat
   let deltaY: CGFloat
   let isPrecise: Bool
@@ -22,8 +28,10 @@ struct SurfaceScrollEvent: Equatable, Sendable {
     isPrecise: Bool,
     physicalPhase: TopSurfaceGesturePhase,
     momentumPhase: SurfaceScrollMomentumPhase,
-    locationInScreen: CGPoint? = nil
+    locationInScreen: CGPoint? = nil,
+    source: SurfaceInputSource = .trackpad
   ) {
+    self.source = source
     self.deltaX = deltaX
     self.deltaY = deltaY
     self.isPrecise = isPrecise

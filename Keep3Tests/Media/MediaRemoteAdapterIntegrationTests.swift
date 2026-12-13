@@ -4,7 +4,7 @@ import XCTest
 @testable import Keep3
 
 final class MediaRemoteAdapterIntegrationTests: XCTestCase {
-  func testEmbeddedAlcoveStyleHelperStartsAndStopsCleanly() async {
+  func testEmbeddedMediaServiceCanStartAndStopTwice() async {
     let adapter = MediaRemoteAdapter()
 
     for _ in 0..<2 {

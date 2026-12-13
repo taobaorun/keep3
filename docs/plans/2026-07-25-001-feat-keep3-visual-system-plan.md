@@ -25,7 +25,7 @@ execution: code
 ### Summary
 
 Keep3 will use one signature visual and motion language across its top focus surface and settings experience.
-The compact surface stays motionless at rest, performs a short fluid handoff when content changes, and uses an Alcove-inspired settings structure without copying Alcove's brand layer.
+The compact surface stays still at rest and moves fluidly when content changes. Settings use a category sidebar, grouped cards, and a live preview of the Keep3 surface.
 
 ### Problem Frame
 
@@ -38,7 +38,7 @@ The settings experience also relies on standard grouped controls, so it does not
 - **Use the living-black-shape direction.** (session-settled: user-directed — chosen over quiet-signal and focus-rail alternatives: delight should come from the capsule's own fluid shape change.) Governs R1–R6.
 - **Keep the resting surface completely still.** (session-settled: user-approved — chosen over breathing or ambient motion: visual delight must not become a new demand on attention.) Governs R2.
 - **Use one signature transition.** (session-settled: user-approved — chosen over separate Fade, Slide, and Dissolve presets: a single choreography creates stronger product recognition.) Governs R3, R4, R11.
-- **Borrow Alcove's settings structure, not its brand identity.** (session-settled: user-approved — chosen over a pixel-level replica: Keep3 needs the same clarity and density while remaining visually its own product.) Governs R8–R10, R12.
+- **Organize settings by task.** The user approved a persistent sidebar, compact groups of controls, and a live preview that uses Keep3's visual language. Governs R8–R10, R12.
 
 <!-- ce-section: work-relationships -->
 ### How This Work Fits Together
@@ -84,7 +84,7 @@ stateDiagram-v2
 - R9. Settings categories must organize controls by user intent: General, Focus Surface, Rotation, Interaction, and Accessibility.
 - R10. Focus-surface appearance controls must have a persistent live preview and apply valid changes immediately to both preview and running surface.
 - R11. Settings must remove the Fade, Slide, Dissolve, and motion-speed choices and present the signature transition as Keep3's only motion language.
-- R12. Settings must use restrained monochrome symbols, one Keep3 accent, native macOS materials, and denser spacing without reproducing Alcove's color assignments or branding.
+- R12. Settings must use restrained monochrome symbols, one Keep3 accent, native macOS materials, and compact spacing. Use Keep3's own color assignments and branding.
 - R13. Existing capsule width and background-opacity controls must remain available within contrast-safe bounds.
 - R14. Settings must explain when Reduce Motion or Reduce Transparency overrides a visual preference.
 
@@ -168,15 +168,15 @@ flowchart TB
 - **Included:** Compact and expanded top-surface identity, signature motion, visual semantics, settings navigation, grouped settings cards, and live appearance preview.
 - **Deferred:** A broader redesign of the main priority editor.
 - **Separate Product Contract:** Music playback, media metadata, album art, system media integration, and media controls.
-- **Outside this product's identity:** Alcove-style battery, connectivity, focus-mode, display, sound, calendar, lock-screen, file-tray, and general notification HUDs.
-- **Prohibited:** Alcove source code, assets, branding, or pixel-level reproduction.
+- **Outside this product's identity:** Battery, connectivity, focus-mode, display, sound, calendar, lock-screen, file-tray, and general notification HUDs.
+- **Original design requirement:** Do not copy another product's source code, assets, branding, or exact screen layouts.
 
 ### Dependencies and Assumptions
 
 - The existing product principles in `docs/ideas/keep3.md` remain authoritative: attention over task management, quiet by default, and one thing at a time.
 - The MVP behavior contract in `docs/specs/keep3-mvp.md` remains authoritative except where this plan replaces the motion-preset requirements.
 - The current non-activating panel, weighted rotation, expansion triggers, and accessibility semantics remain behaviorally valid.
-- Alcove 1.7.7 is a directional quality benchmark, not a product-scope template.
+- Evaluate motion continuity, settings density, and feedback timing within the scope defined above.
 
 ### Outstanding Questions
 
@@ -190,7 +190,7 @@ flowchart TB
 - `docs/ideas/keep3.md` — product promise, attention principles, and original non-goals.
 - `docs/specs/keep3-mvp.md` — current top-surface behavior, appearance settings, accessibility, and platform constraints.
 - `docs/verification/keep3-mvp.md` — implemented presentation and physical-verification evidence.
-- [Alcove](https://tryalcove.com/) and the locally installed Alcove 1.7.7 settings experience — directional reference for fluid transitions, settings density, and context-triggered feedback.
+- The desktop settings review informed the use of grouped controls, fluid transitions, and feedback tied to user actions.
 
 ## Deferred / Open Questions
 

@@ -6,6 +6,42 @@ import XCTest
 
 @MainActor
 final class EditorWindowControllerTests: XCTestCase {
+  private final class ShortcutWindow: NSWindow {
+    var routesKeys = false
+    override var isKeyWindow: Bool { routesKeys }
+  }
+
+  func testArchiveKeyEquivalentIsLocalAndUndoRestoresTheSelectedCard() throws {
+    let (preferences, defaults, suiteName) = makePreferences()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let model = AppModel()
+    let first = try XCTUnwrap(model.addItem(title: "One"))
+    let second = try XCTUnwrap(model.addItem(title: "Two"))
+    model.selectItem(id: first)
+    let controller = EditorWindowController(model: model, preferences: preferences)
+    let host = try XCTUnwrap(controller.window?.contentView)
+    let window = ShortcutWindow(
+      contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    controller.window?.contentView = nil
+    window.contentView = host
+    // Model the key and non-key states without taking focus from another app.
+    // Never send this system-wide, where a screenshot utility can claim it.
+    let event = try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        characters: "A", charactersIgnoringModifiers: "A", isARepeat: false, keyCode: 0))
+    XCTAssertFalse(host.performKeyEquivalent(with: event))
+    XCTAssertEqual(model.state.items.map(\.id), [first, second])
+    window.routesKeys = true
+    XCTAssertTrue(host.performKeyEquivalent(with: event))
+    XCTAssertEqual(model.state.items.map(\.id), [second])
+    let undo = try XCTUnwrap(model.pendingArchiveUndo)
+    model.undoArchive(operationID: undo.operationID)
+    XCTAssertEqual(model.state.items.map(\.id), [first, second])
+    XCTAssertEqual(model.selectedItemID, first)
+  }
+
   func testFirstCardAndTheTwoSlotEditorUseAllAvailableHeight() {
     let first = CardLayout(height: 375, expanded: 0, slots: 1)
     XCTAssertEqual(first.height(at: 0), 375)

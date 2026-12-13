@@ -4,6 +4,27 @@ import XCTest
 
 @MainActor
 final class MediaPreferencesTests: XCTestCase {
+  func testPlaybackChoicesPersistWithPrivateDefaultsAndStableFallbacks() {
+    let defaults = makeDefaults()
+    defaults.set("unsupported", forKey: "mediaPlaybackSource")
+    defaults.set(-5, forKey: "mediaPauseTimeout")
+    defaults.set("yes", forKey: "mediaFocusesBrowserPlaybackTab")
+    let preferences = MediaPreferences(defaults: defaults)
+    XCTAssertEqual(preferences.playbackSource, .automatic)
+    XCTAssertEqual(preferences.pauseTimeout, .never)
+    XCTAssertTrue(preferences.scrollsLongTitles)
+    XCTAssertFalse(preferences.focusesBrowserPlaybackTab)
+    preferences.setPlaybackSource(.music)
+    preferences.setPauseTimeout(.thirtySeconds)
+    preferences.setFocusesBrowserPlaybackTab(true)
+    preferences.setScrollsLongTitles(false)
+    let loaded = MediaPreferences(defaults: defaults)
+    XCTAssertEqual(loaded.sourcePolicy.source, .music)
+    XCTAssertEqual(loaded.pauseTimeout, .thirtySeconds)
+    XCTAssertFalse(loaded.appearance.scrollsLongTitles)
+    XCTAssertTrue(loaded.appearance.focusesBrowserPlaybackTab)
+  }
+
   func testMediaFirstDefaultsOnAndSuppressionIsReversible() {
     let defaults = makeDefaults()
     let preferences = MediaPreferences(defaults: defaults)

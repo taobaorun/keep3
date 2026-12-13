@@ -64,15 +64,17 @@ struct MediaWaveformView: View {
     }
   }
 
+  @Environment(\.islandOptions) private var render
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     TimelineView(
       .animation(
-        minimumInterval: 1 / 12,
+        minimumInterval: render.meter == nil ? 1 / 12 : 1 / 24,
         paused: reduceMotion || !isPlaying
       )
     ) { context in
+      let bands = render.meter?.levels
       HStack(alignment: .center, spacing: style.spacing) {
         ForEach(0..<style.barCount, id: \.self) { index in
           Capsule()
@@ -80,7 +82,7 @@ struct MediaWaveformView: View {
               width: style.barWidth,
               height: level(
                 at: index,
-                date: context.date,
+                date: context.date, bands: bands,
                 animated: !reduceMotion && isPlaying
               )
             )
@@ -101,13 +103,17 @@ struct MediaWaveformView: View {
 
   private func level(
     at index: Int,
-    date: Date,
+    date: Date, bands: SIMD8<Float>?,
     animated: Bool
   ) -> CGFloat {
     let baseline = Double((scalarSeed + (index * 17)) % 9) / 8
     guard animated else {
       return style.minimumHeight
         + (CGFloat(baseline) * max(0, style.heightRange - 2))
+    }
+    if let bands {
+      let lane = Int((Double(index) * 7 / Double(max(1, style.barCount - 1))).rounded())
+      return style.minimumHeight + style.heightRange * CGFloat(bands[lane])
     }
     let phase =
       date.timeIntervalSinceReferenceDate * 5

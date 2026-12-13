@@ -40,7 +40,7 @@ final class MediaRemoteRuntime {
   private typealias CreateClientFunction =
     @convention(c) (Int32, CFString) -> Unmanaged<AnyObject>?
   private typealias SendCommandFunction =
-    @convention(c) (Int32, UnsafeRawPointer?) -> UInt8
+    @convention(c) (Int32, AnyObject?) -> UInt8
   private typealias ClientCommandCompletion =
     @convention(block) (UInt8) -> Void
   private typealias SendCommandToClientFunction =
@@ -139,6 +139,7 @@ final class MediaRemoteRuntime {
     @convention(c) (AnyObject) -> Unmanaged<CFString>?
   private typealias ClientIdentifierFunction =
     @convention(c) (UnsafeRawPointer?) -> Unmanaged<CFString>?
+  private typealias ClientPIDFunction = @convention(c) (AnyObject) -> Int32
   private typealias PlayingCompletion = @convention(block) (UInt8) -> Void
   private typealias PlayingFunction =
     @convention(c) (DispatchQueue, PlayingCompletion) -> Void
@@ -171,6 +172,7 @@ final class MediaRemoteRuntime {
   private let contentItemArtworkMIMETypeFunction: ContentItemArtworkMIMETypeFunction
   private let clientBundleIdentifierFunction: ClientIdentifierFunction
   private let clientParentBundleIdentifierFunction: ClientIdentifierFunction
+  private let clientPIDFunction: ClientPIDFunction?
   private let playingFunction: PlayingFunction
   private let pidFunction: PIDFunction
   private let setElapsedTimeFunction: SetElapsedTimeFunction?
@@ -225,6 +227,7 @@ final class MediaRemoteRuntime {
       return nil
     }
     setElapsedTimeFunction = framework.optional(MediaRemoteSymbolResolver.elapsedTimeSymbol)
+    clientPIDFunction = framework.optional("MRNowPlayingClientGetProcessIdentifier")
   }
 
   func registerNotifications(on queue: DispatchQueue) {
@@ -332,6 +335,20 @@ final class MediaRemoteRuntime {
     playerForClientFunction(client, origin, queue, block)
   }
 
+  func registeredIdentity(for client: AnyObject) -> MediaRemotePlayerIdentity {
+    .registered(bundleID: bundleIdentifier(for: client), pid: processIdentifier(for: client))
+  }
+
+  func systemIdentity(pid: Int32, client: AnyObject?) -> MediaRemotePlayerIdentity {
+    .active(
+      pid: pid, client: client,
+      bundleIdentifier: bundleIdentifier(for:), processIdentifier: processIdentifier(for:))
+  }
+
+  func processIdentifier(for client: AnyObject) -> Int32? {
+    clientPIDFunction?(client)
+  }
+
   func bundleIdentifier(for client: AnyObject) -> String? {
     let pointer = Unmanaged.passUnretained(client).toOpaque()
     let parentIdentifier =
@@ -366,22 +383,19 @@ final class MediaRemoteRuntime {
 
   func getSupportedCapabilities(
     on queue: DispatchQueue,
-    completion: @escaping (Set<MediaCapability>) -> Void
+    completion: @escaping (MediaRemoteTransport) -> Void
   ) {
-    let independentTransports: Set<MediaCapability> =
-      setElapsedTimeFunction == nil ? [] : [.seek]
-    supportedCommands.getCapabilities(on: queue) { capabilities in
-      completion(capabilities.union(independentTransports))
-    }
+    supportedCommands.getCapabilities(
+      on: queue, hasIndependentSeek: setElapsedTimeFunction != nil, completion: completion)
   }
 
   func getSupportedCapabilities(
     for client: AnyObject,
     on queue: DispatchQueue,
-    completion: @escaping (Set<MediaCapability>) -> Void
+    completion: @escaping (MediaRemoteTransport) -> Void
   ) {
     guard let origin = localOriginFunction()?.takeUnretainedValue() else {
-      completion([])
+      completion(.init())
       return
     }
     let completion = UncheckedClosure(completion)
@@ -397,13 +411,13 @@ final class MediaRemoteRuntime {
   func getSupportedCapabilitiesForResolvedPlayer(
     for client: AnyObject,
     on queue: DispatchQueue,
-    completion: @escaping (Set<MediaCapability>) -> Void
+    completion: @escaping (MediaRemoteTransport) -> Void
   ) {
     let completion = UncheckedClosure(completion)
     resolvePlayerPath(for: client, on: queue) {
       [commandsForPlayerFunction, supportedCommands] playerPath in
       guard let playerPath else {
-        completion.call([])
+        completion.call(.init())
         return
       }
       let block: CommandsCompletion = { commands in
@@ -413,10 +427,19 @@ final class MediaRemoteRuntime {
     }
   }
 
-  func getNowPlayingArtworkForResolvedPlayer(
-    for client: AnyObject,
+  struct ResolvedItem {
+    let details: MediaItemDetails?
+    let artwork: MediaArtworkPayload?
+
+    var hasDisplayUpdates: Bool {
+      artwork != nil || details.map { $0.isLive || !$0.badges.isEmpty } == true
+    }
+  }
+
+  func getNowPlayingItem(
+    for client: AnyObject, includeArtwork: Bool,
     on queue: DispatchQueue,
-    completion: @escaping (MediaArtworkPayload?) -> Void
+    completion: @escaping (ResolvedItem?) -> Void
   ) {
     let completion = UncheckedClosure(completion)
     resolvePlayerPath(for: client, on: queue) {
@@ -437,15 +460,20 @@ final class MediaRemoteRuntime {
         completion.call(nil)
         return
       }
-      setPlaybackQueueRequestIncludeArtworkFunction(request, 1)
-      setPlaybackQueueRequestReturnAssetsFunction(request, 1)
+      setPlaybackQueueRequestIncludeArtworkFunction(request, includeArtwork ? 1 : 0)
+      setPlaybackQueueRequestReturnAssetsFunction(request, includeArtwork ? 1 : 0)
+      if let object = request as? NSObject,
+        object.responds(to: NSSelectorFromString("setIncludeMetadata:"))
+      {
+        object.setValue(true, forKey: "includeMetadata")
+      }
       let artworkRequestSelectors = [
         NSSelectorFromString("setArtworkWidth:"),
         NSSelectorFromString("setArtworkHeight:"),
         NSSelectorFromString("setCachingPolicy:"),
         NSSelectorFromString("setLegacyNowPlayingInfoRequest:"),
       ]
-      if let requestObject = request as? NSObject,
+      if includeArtwork, let requestObject = request as? NSObject,
         artworkRequestSelectors.allSatisfy({
           requestObject.responds(to: $0)
         })
@@ -468,45 +496,71 @@ final class MediaRemoteRuntime {
         )
       }
       let block: PlaybackQueueCompletion = { playbackQueue, _ in
-        guard
-          let playbackQueue,
-          let contentItem =
-            contentItemAtOffsetFunction(
-              playbackQueue,
-              0
-            )?.takeUnretainedValue(),
-          let data = contentItemArtworkDataFunction(contentItem)?.takeUnretainedValue() as Data?
+        guard let playbackQueue,
+          let item = contentItemAtOffsetFunction(playbackQueue, 0)?.takeUnretainedValue()
         else {
           completion.call(nil)
           return
         }
-        completion.call(
-          .init(
+        var artwork: MediaArtworkPayload?
+        if includeArtwork,
+          let data = contentItemArtworkDataFunction(item)?.takeUnretainedValue() as Data?,
+          !data.isEmpty, data.count <= MediaSession.maximumArtworkBytes
+        {
+          artwork = .init(
             data: data,
-            mimeType:
-              contentItemArtworkMIMETypeFunction(contentItem)?
-              .takeUnretainedValue() as String?
-          )
-        )
+            mimeType: contentItemArtworkMIMETypeFunction(item)?
+              .takeUnretainedValue() as String?)
+        }
+        completion.call(.init(details: Self.details(for: item), artwork: artwork))
       }
       requestPlaybackQueueFunction(request, playerPath, queue, block)
     }
   }
 
+  private static func details(for item: AnyObject) -> MediaItemDetails? {
+    // Metadata and format properties vary across OS versions. Read only known
+    // getters, and never forward the queue, asset locations or provider payload.
+    func field(_ object: NSObject?, _ key: String) -> Any? {
+      guard let object, object.responds(to: NSSelectorFromString(key)) else { return nil }
+      return object.value(forKey: key)
+    }
+    guard let metadata = field(item as? NSObject, "metadata") as? NSObject else { return nil }
+    let format = field(metadata, "activeFormat") as? NSObject
+    return .init(
+      identifier: field(item as? NSObject, "identifier") as? String,
+      title: field(metadata, "title") as? String,
+      artist: field(metadata, "trackArtistName") as? String,
+      album: field(metadata, "albumName") as? String,
+      isLive: MediaPlaybackMetadata.flag(field(metadata, "isAlwaysLive")),
+      isExplicit: MediaPlaybackMetadata.flag(field(metadata, "isExplicitItem")),
+      activeFormat: field(format, "dictionaryRepresentation") as? NSDictionary)
+  }
+
   func send(
-    command: MediaRemoteCommandName,
-    value: NSNumber?,
+    _ dispatch: MediaRemoteDispatch,
     to client: AnyObject?,
     on queue: DispatchQueue,
     completion: @escaping (Bool) -> Void
   ) {
+    let options = dispatch.nativeOptions
     guard let client else {
-      completion(sendGlobal(command: command, value: value))
+      guard dispatch.undoLike == nil, dispatch.selectedRepeatMode == nil else {
+        completion(false)
+        return
+      }
+      if dispatch.command == MediaRemoteCommandName.seek.commandValue,
+        let time = dispatch.options["kMRMediaRemoteOptionPlaybackPosition"],
+        let setElapsedTimeFunction
+      {
+        setElapsedTimeFunction(time)
+        completion(true)
+      } else {
+        completion(sendCommandFunction(dispatch.command, options) != 0)
+      }
       return
     }
-    guard command != .seek,
-      let origin = localOriginFunction()?.takeUnretainedValue()
-    else {
+    guard let origin = localOriginFunction()?.takeUnretainedValue() else {
       completion(false)
       return
     }
@@ -514,32 +568,7 @@ final class MediaRemoteRuntime {
       completion(MediaRemoteClientCommandStatus.isAccepted(status))
     }
     sendCommandToClientFunction(
-      command.commandValue,
-      nil,
-      origin,
-      client,
-      nil,
-      queue,
-      block
-    )
-  }
-
-  private func sendGlobal(
-    command: MediaRemoteCommandName,
-    value: NSNumber?
-  ) -> Bool {
-    switch command {
-    case .seek:
-      guard let value, let setElapsedTimeFunction,
-        value.doubleValue.isFinite, value.doubleValue >= 0
-      else {
-        return false
-      }
-      setElapsedTimeFunction(value.doubleValue)
-      return true
-    default:
-      return sendCommandFunction(command.commandValue, nil) != 0
-    }
+      dispatch.command, options, origin, client, nil, queue, block)
   }
 
   private func resolvePlayerPath(
@@ -589,7 +618,8 @@ private final class SupportedCommandsRuntime {
 
   func getCapabilities(
     on queue: DispatchQueue,
-    completion: @escaping (Set<MediaCapability>) -> Void
+    hasIndependentSeek: Bool,
+    completion: @escaping (MediaRemoteTransport) -> Void
   ) {
     let getCommand = getCommand
     let getEnabled = getEnabled
@@ -597,6 +627,7 @@ private final class SupportedCommandsRuntime {
     let block: CommandsCompletion = { commands in
       let capabilities = Self.capabilities(
         from: commands,
+        hasIndependentSeek: hasIndependentSeek,
         getCommand: getCommand,
         getEnabled: getEnabled
       )
@@ -607,7 +638,7 @@ private final class SupportedCommandsRuntime {
     copySupportedCommands(queue, block)
   }
 
-  func capabilities(from commands: NSArray?) -> Set<MediaCapability> {
+  func capabilities(from commands: NSArray?) -> MediaRemoteTransport {
     Self.capabilities(
       from: commands,
       getCommand: getCommand,
@@ -617,21 +648,35 @@ private final class SupportedCommandsRuntime {
 
   private static func capabilities(
     from commands: NSArray?,
+    hasIndependentSeek: Bool = false,
     getCommand: CommandInfoGetCommandFunction,
     getEnabled: CommandInfoGetEnabledFunction
-  ) -> Set<MediaCapability> {
-    let enabledCommands =
-      (commands as? [AnyObject] ?? []).compactMap { commandInfo -> Int32? in
-        let pointer = Unmanaged.passUnretained(commandInfo).toOpaque()
-        guard getEnabled(pointer) != 0 else {
-          return nil
-        }
-        return getCommand(pointer)
+  ) -> MediaRemoteTransport {
+    var transport = MediaRemoteTransport()
+    for info in commands as? [AnyObject] ?? [] {
+      let pointer = Unmanaged.passUnretained(info).toOpaque()
+      let command = getCommand(pointer)
+      guard getEnabled(pointer) != 0 else {
+        transport.noteDisabled(command)
+        continue
       }
-    return MediaRemoteCapabilityPolicy.capabilities(
-      forEnabledCommands: enabledCommands,
-      independentTransports: []
-    )
+      var options: NSDictionary?
+      if (17...19).contains(command) || command == 21 || command == 25,
+        let commandInfo = info as? NSObject,
+        commandInfo.responds(to: NSSelectorFromString("options"))
+      {
+        options = commandInfo.value(forKey: "options") as? NSDictionary
+      }
+      transport.include(command: command, options: options)
+    }
+    // Older global players omit the seek command but accept the independent
+    // transport. An explicitly disabled seek command takes precedence.
+    if hasIndependentSeek,
+      !transport.disabledCommands.contains(MediaRemoteCommandName.seek.commandValue)
+    {
+      transport.capabilities.insert(.seek)
+    }
+    return transport
   }
 
 }

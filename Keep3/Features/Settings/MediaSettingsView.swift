@@ -25,6 +25,20 @@ struct MediaSettingsView: View {
         )
         .accessibilityIdentifier("settings.media.enabled")
 
+        Picker(
+          "暂停后保留播放器",
+          selection: binding(get: { preferences.pauseTimeout }, set: preferences.setPauseTimeout)
+        ) {
+          ForEach(MediaPauseTimeout.allCases, id: \.self) { value in
+            Text(value.label).tag(value)
+          }
+        }
+        .accessibilityIdentifier("settings.media.pauseTimeout")
+        if preferences.pauseTimeout != .never {
+          Text("自动出现的播放器闲置后会让出顶部位置。仍可手动切回，继续播放。手动选择或固定的播放器保持显示。")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+
         Toggle(
           "切歌时显示歌曲信息",
           isOn: binding(
@@ -93,6 +107,13 @@ struct MediaSettingsView: View {
         )
 
         Toggle(
+          "自动滚动过长的标题和艺人名",
+          isOn: binding(
+            get: { preferences.scrollsLongTitles }, set: preferences.setScrollsLongTitles)
+        )
+        .accessibilityIdentifier("settings.media.scrollsLongTitles")
+
+        Toggle(
           "显示媒体标题附加信息",
           isOn: binding(
             get: { preferences.showsMediaTitleExtras },
@@ -108,17 +129,18 @@ struct MediaSettingsView: View {
           )
         ) {
           Text("自动隐藏").tag(MediaSecondaryAction.none)
-          Text("收藏").tag(MediaSecondaryAction.favorite)
+          Text("收藏（喜欢）").tag(MediaSecondaryAction.favorite)
           Text("随机播放").tag(MediaSecondaryAction.shuffle)
           Text("循环模式").tag(MediaSecondaryAction.repeatMode)
           Text("单曲循环").tag(MediaSecondaryAction.repeatOne)
           Text("复制来源链接").tag(MediaSecondaryAction.copySource)
         }
 
-        if preferences.secondaryAction != .none {
-          Text("仅在播放器支持时显示。")
+        if let hint = secondaryActionHint {
+          Text(hint)
             .font(.caption)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
 
         if display.flatMap({ DisplayGeometry(descriptor: $0).focusWidthRange }) == nil {
@@ -144,6 +166,21 @@ struct MediaSettingsView: View {
   private var sourceSection: some View {
     GroupBox("播放器") {
       VStack(alignment: .leading, spacing: 10) {
+        Picker(
+          "播放来源",
+          selection: binding(
+            get: { preferences.playbackSource }, set: preferences.setPlaybackSource)
+        ) {
+          Text("自动").tag(MediaPlaybackSource.automatic)
+          Text("跟随系统").tag(MediaPlaybackSource.system)
+          Text("音乐").tag(MediaPlaybackSource.music)
+          Text("Spotify").tag(MediaPlaybackSource.spotify)
+        }
+        .accessibilityIdentifier("settings.media.source")
+        Text(sourceDescription).font(.caption).foregroundStyle(.secondary)
+        Text("仅在播放器提供相应信息时显示倍速、跳转和音质标记。直播不显示进度条。")
+          .font(.caption).foregroundStyle(.secondary)
+
         Toggle(
           "播放器在最前方时隐藏顶部播放控制",
           isOn: binding(
@@ -178,35 +215,52 @@ struct MediaSettingsView: View {
         }
 
         Divider()
-        Label(
-          permissionDescription,
-          systemImage: permissionSymbol
+        Toggle(
+          "点击封面时定位浏览器播放标签页",
+          isOn: binding(
+            get: { preferences.focusesBrowserPlaybackTab },
+            set: preferences.setFocusesBrowserPlaybackTab)
         )
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .disabled(preferences.playbackSource.bundleIdentifier != nil)
+        .accessibilityIdentifier("settings.media.browserPlaybackTab")
+        Text(
+          "支持 Safari、Safari 技术预览版、Microsoft Edge、Brave 和 Vivaldi。点击封面时才请求“自动化”权限，在本机临时比对标签标题，不读取网页内容或保存标题。未授权或没有唯一匹配时，只切回浏览器。"
+        )
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if preferences.focusesBrowserPlaybackTab { PlayingTabCompanionView() }
+        Label("播放控制使用播放器提供的系统命令，无需“自动化”权限。", systemImage: "shield")
+          .font(.caption)
+          .foregroundStyle(.secondary)
       }
     }
   }
 
-  private var permissionDescription: String {
-    switch preferences.automationPermissionPosture {
-    case .notRequested:
-      "基础播放控制无需自动化权限。"
-    case .granted:
-      "增强播放器操作已获授权。"
-    case .denied:
-      "自动化未授权，基础控制可用。"
+  private var sourceDescription: String {
+    if let source = preferences.playbackSource.bundleIdentifier,
+      preferences.suppressedBundleIdentifiers.contains(source)
+    {
+      return "这个播放器已隐藏，可在下方恢复显示。"
+    }
+    switch preferences.playbackSource {
+    case .automatic: return "优先显示系统当前播放器，空闲时可切回其他已打开的播放器。"
+    case .system: return "只显示系统“正在播放”的来源。系统没有活动来源时隐藏播放器。"
+    case .music: return "只控制“音乐”。应用未运行或未提供播放控制时隐藏播放器。"
+    case .spotify: return "只控制 Spotify。应用未运行或未提供播放控制时隐藏播放器。"
     }
   }
 
-  private var permissionSymbol: String {
-    switch preferences.automationPermissionPosture {
-    case .granted:
-      "checkmark.shield"
-    case .notRequested:
-      "shield"
-    case .denied:
-      "exclamationmark.shield"
+  private var secondaryActionHint: String? {
+    switch preferences.secondaryAction {
+    case .none:
+      nil
+    case .favorite:
+      "点按爱心可喜欢当前曲目或取消喜欢。是否加入资料库由播放器决定。来源未提供“喜欢”命令、状态或曲目标识时，按钮会隐藏。"
+    case .repeatOne:
+      "点按可开启或关闭单曲循环。来源仅支持轮换循环模式，或未提供当前模式、曲目标识时，按钮会隐藏。"
+    case .copySource:
+      "仅在播放器提供可分享的公开 HTTPS 链接时显示。"
+    case .shuffle, .repeatMode:
+      "仅在播放器支持时显示。"
     }
   }
 
@@ -223,14 +277,15 @@ private struct MediaSettingsPreview: View {
   let display: DisplayDescriptor?
 
   private var payload: MediaSurfacePayload {
+    let source = preferences.playbackSource
+    let previewName = source == .music ? "音乐" : source == .spotify ? "Spotify" : "播放器"
     let session = MediaSession.normalize(
       .init(
         sessionID: "media-settings-preview",
-        sourceBundleIdentifier: "com.netease.163music",
+        sourceBundleIdentifier: source.bundleIdentifier,
         title: "夏夜晚风",
         artist: "Keep3 Radio",
-        applicationName: "网易云音乐",
-        publicShareURL: "https://music.163.com/song?id=keep3-preview",
+        applicationName: previewName,
         duration: 238,
         progress: 72,
         capabilities: MediaCapability.allCases.map(\.rawValue)

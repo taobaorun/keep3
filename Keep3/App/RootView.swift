@@ -38,6 +38,21 @@ struct RootView: View {
           .accessibilityIdentifier("editor.brandName")
       }
       .frame(maxWidth: .infinity)
+      .overlay(alignment: .leading) {
+        if preferences.offersGestureTour {
+          HStack(spacing: 4) {
+            Button("试试手势", systemImage: "hand.tap") {
+              preferences.offersGestureTour = false
+              preferences.showsGestureTour = true
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("editor.tryGestures")
+            Button("关闭引导", systemImage: "xmark") { preferences.offersGestureTour = false }
+              .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+          }
+        }
+      }
       .overlay(alignment: .trailing) {
         HStack(spacing: 2) {
           Button("历史记录", systemImage: "clock.arrow.circlepath", action: onHistory)
@@ -63,6 +78,7 @@ struct RootView: View {
     )
     .frame(minWidth: 720, minHeight: 520)
     .ignoresSafeArea()
+    .sheet(isPresented: $preferences.showsGestureTour) { IslandWelcome(preferences: preferences) }
     .tint(Color("AccentColor"))
   }
 }

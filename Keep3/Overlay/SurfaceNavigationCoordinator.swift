@@ -11,11 +11,16 @@ final class SurfaceNavigationCoordinator {
   private var level: SurfaceLevel = .hardware
   private var focusRestingLevel: SurfaceLevel
   private var isHovering = false
+  private(set) var userExpanded = false
   private var isHoverPreviewed = false
   private var mediaSessionID: String?
   private var manuallyDismissedMediaSessionID: String?
+  private var idleMediaSessionID: String?
   private var isSurfaceAvailable = true
+  private var dismissedActivities: [SurfaceComponentID] = []
+  private var lastManualChoice: SurfaceComponentID?
   private var isAwaitingReconciliation = false
+  private var pendingFocusChange = false
   private var generation: UInt64 = 0
   private var transitionCause: SurfaceTransitionCause = .initial
 
@@ -69,6 +74,7 @@ final class SurfaceNavigationCoordinator {
       return
     }
     availability[component] = isAvailable
+    if !isAvailable { dismissedActivities.removeAll { $0 == component } }
     transitionCause = .availability
     if component == .priorities, selectedComponent == .priorities, isAvailable, level != .expanded {
       level = focusRestingLevel
@@ -86,6 +92,7 @@ final class SurfaceNavigationCoordinator {
       return
     }
     selectedComponent = component
+    dismissedActivities.removeAll { $0 == component }
     selectionSource = .manual
     transitionCause = .gesture
     recordManualMediaSelection()
@@ -118,8 +125,33 @@ final class SurfaceNavigationCoordinator {
     publish()
   }
 
-  func dismissExpansion() {
-    setLevel(restingLevel, cause: .keyboard)
+  /// A meeting return is temporary. It cannot unhide titles, seize expanded
+  /// controls, or change the manually selected media session.
+  func beginMeetingReturn() -> SurfaceNavigationState? {
+    let previous = state
+    guard previous.isPresented, level == .compact, !isHovering,
+      focusRestingLevel == .compact, isAvailable(.priorities)
+    else { return nil }
+    selectedComponent = .priorities
+    selectionSource = .fallback
+    transitionCause = .contentUpdate
+    publish()
+    return previous
+  }
+
+  func endMeetingReturn(_ previous: SurfaceNavigationState) {
+    guard generation == previous.generation &+ 1, isAvailable(previous.selectedComponent),
+      selectedComponent == .priorities, level == .compact, !isHovering
+    else { return }
+    selectedComponent = previous.selectedComponent
+    selectionSource = previous.selectionSource
+    transitionCause = .contentUpdate
+    publish()
+  }
+
+  func dismissExpansion(fromSwipe: Bool = false) {
+    // Closing a temporary preview is distinct from choosing which title to persist.
+    setLevel(restingLevel, cause: fromSwipe ? .pointer : .keyboard)
   }
 
   func navigate(_ direction: SurfaceNavigationDirection) {
@@ -161,16 +193,17 @@ final class SurfaceNavigationCoordinator {
       return
     }
     self.level = level
+    userExpanded = level == .expanded && [.pointer, .keyboard, .gesture].contains(cause)
     isHoverPreviewed = false
     transitionCause = cause
     publish()
   }
 
-  func setHovering(_ isHovering: Bool) {
+  func setHovering(_ isHovering: Bool, collapseExpansion: Bool = true) {
     let didHoverChange = self.isHovering != isHovering
     self.isHovering = isHovering
 
-    if !isHovering, level == .expanded {
+    if !isHovering, collapseExpansion, level == .expanded {
       isHoverPreviewed = false
       level = restingLevel
       transitionCause = .pointer
@@ -206,6 +239,7 @@ final class SurfaceNavigationCoordinator {
         didChange = true
       case .compact:
         level = .expanded
+        userExpanded = true
         didChange = true
       case .expanded:
         didChange = moveSelection(.next)
@@ -245,24 +279,161 @@ final class SurfaceNavigationCoordinator {
     }
   }
 
+  /// Compact dismiss hides the activity, never its source or data. Only one
+  /// entry per eligible component can be restored, newest first.
+  func dismissActivity() {
+    guard level == .compact, selectedComponent != .priorities else {
+      apply(.retreatDepth)
+      return
+    }
+    pendingFocusChange = false
+    dismissedActivities.removeAll { $0 == selectedComponent }
+    dismissedActivities.append(selectedComponent)
+    if let next = orderedComponents.map(\.id).first(where: {
+      isAvailable($0) && !dismissedActivities.contains($0)
+    }) {
+      selectedComponent = next
+      level = restingLevel
+    } else {
+      level = .hardware
+    }
+    if dismissedActivities.contains(.media) { manuallyDismissedMediaSessionID = mediaSessionID }
+    isHoverPreviewed = false
+    selectionSource = .manual
+    transitionCause = .gesture
+    publish()
+  }
+
+  var canRestoreActivity: Bool {
+    dismissedActivities.contains {
+      isAvailable($0) && ($0 != selectedComponent || level == .hardware)
+    }
+  }
+
+  @discardableResult
+  func restoreActivity() -> Bool {
+    while let component = dismissedActivities.popLast() {
+      guard isAvailable(component), component != selectedComponent || level == .hardware else {
+        continue
+      }
+      selectedComponent = component
+      level = .compact
+      isHoverPreviewed = false
+      selectionSource = .manual
+      recordManualMediaSelection()
+      transitionCause = .gesture
+      publish()
+      return true
+    }
+    return false
+  }
+
+  func invalidateDismissal(of component: SurfaceComponentID) {
+    dismissedActivities.removeAll { $0 == component }
+  }
+
+  /// Only remember that the Focus rule changed. Read the current rule and
+  /// playback state when the user finishes interacting with the panel.
+  func consumeFocusChange(changed: Bool, keyboardActive: Bool) -> Bool {
+    if changed { pendingFocusChange = true }
+    guard pendingFocusChange, state.isPresented, !keyboardActive, !isHovering, level != .expanded
+    else { return false }
+    pendingFocusChange = false
+    return true
+  }
+
+  func chooseRestingActivity(
+    options: IslandOptions, playing: Bool, calendarActive: Bool,
+    preferencesChanged: Bool = false
+  ) {
+    guard level != .expanded, !isHovering, !isAwaitingReconciliation,
+      preferencesChanged || selectionSource != .manual
+    else { return }
+    let preferred: SurfaceComponentID
+    switch options.restingChoice {
+    case .priorities: preferred = .priorities
+    case .recent: preferred = lastManualChoice ?? .priorities
+    case .calendar: preferred = .calendar
+    case .player, .pair: preferred = .media
+    }
+    let target: SurfaceComponentID
+    if options.pinRestingChoice && isAvailable(preferred) {
+      target = preferred
+    } else if playing && isAvailable(.media) && mediaSessionID != manuallyDismissedMediaSessionID {
+      target = .media
+    } else if calendarActive && isAvailable(.calendar) {
+      target = .calendar
+    } else {
+      target = preferred
+    }
+    if target == .media && !playing && !preferencesChanged,
+      idleMediaSessionID != nil, idleMediaSessionID == mediaSessionID
+    {
+      return
+    }
+    guard isAvailable(target), !dismissedActivities.contains(target), target != selectedComponent
+    else { return }
+    selectedComponent = target
+    selectionSource = target == .media && playing ? .automaticMedia : .fallback
+    level = restingLevel
+    isHoverPreviewed = false
+    transitionCause = .availability
+    publish()
+  }
+
+  /// Relinquish automatic presentation without dismissing the source or
+  /// suppressing the next play transition. Manual navigation remains available.
+  func retirePausedMedia(
+    _ sessionID: String, options: IslandOptions, calendarActive: Bool
+  ) {
+    guard mediaSessionID == sessionID, selectedComponent == .media,
+      !isHovering, level == .compact, selectionSource != .manual,
+      !options.pinRestingChoice, state.isPresented
+    else { return }
+    idleMediaSessionID = sessionID
+    let preferCalendar =
+      calendarActive || options.restingChoice == .calendar
+      || (options.restingChoice == .recent && lastManualChoice == .calendar)
+    let order: [SurfaceComponentID] =
+      preferCalendar
+      ? [.calendar, .priorities] : [.priorities, .calendar]
+    if let other = order.first(where: { isAvailable($0) && !dismissedActivities.contains($0) }) {
+      selectedComponent = other
+      level = restingLevel
+    } else {
+      level = .hardware
+    }
+    isHoverPreviewed = false
+    selectionSource = .fallback
+    transitionCause = .mediaExit
+    publish()
+  }
+
   func beginMediaSession(
     _ sessionID: String,
     automaticallySelect: Bool = true
   ) {
+    let resumingIdlePlayer = idleMediaSessionID == sessionID && automaticallySelect
+    if resumingIdlePlayer || mediaSessionID != sessionID { idleMediaSessionID = nil }
     if mediaSessionID == sessionID, isAvailable(.media) {
       guard automaticallySelect,
         manuallyDismissedMediaSessionID != sessionID,
-        selectedComponent != .media
+        selectedComponent != .media || (resumingIdlePlayer && level == .hardware)
       else {
         return
       }
       selectedComponent = .media
+      if level == .hardware {
+        level = .compact
+        isHoverPreviewed = false
+      }
       selectionSource = .automaticMedia
       transitionCause = .automaticMedia
       publish()
       return
     }
 
+    if mediaSessionID != sessionID { dismissedActivities.removeAll { $0 == .media } }
     let preservesManualSelection =
       mediaSessionID == sessionID
       && manuallyDismissedMediaSessionID == sessionID
@@ -274,6 +445,10 @@ final class SurfaceNavigationCoordinator {
     if needsAvailableFallback {
       manuallyDismissedMediaSessionID = nil
       selectedComponent = .media
+      if level == .hardware {
+        level = .compact
+        isHoverPreviewed = false
+      }
       selectionSource = .fallback
       publish()
       return
@@ -288,6 +463,10 @@ final class SurfaceNavigationCoordinator {
     manuallyDismissedMediaSessionID = nil
     if automaticallySelect {
       selectedComponent = .media
+      if level == .hardware {
+        level = .compact
+        isHoverPreviewed = false
+      }
       selectionSource = .automaticMedia
     }
     publish()
@@ -305,6 +484,15 @@ final class SurfaceNavigationCoordinator {
       return
     }
     availability[.media] = false
+    idleMediaSessionID = nil
+    dismissedActivities.removeAll { $0 == .media }
+    // A background player ending must not close the month or the card the
+    // user is reading. Still publish the reduced set of navigation choices.
+    if level == .expanded, selectedComponent != .media, isAvailable(selectedComponent) {
+      transitionCause = .availability
+      publish()
+      return
+    }
     if isAvailable(.priorities) {
       selectedComponent = .priorities
     } else if let fallback = firstAvailableComponent(after: .media) {
@@ -320,6 +508,10 @@ final class SurfaceNavigationCoordinator {
   }
 
   private func recordManualMediaSelection() {
+    pendingFocusChange = false
+    idleMediaSessionID = nil
+    lastManualChoice = selectedComponent
+    dismissedActivities.removeAll { $0 == selectedComponent }
     guard let mediaSessionID else {
       return
     }
@@ -327,11 +519,26 @@ final class SurfaceNavigationCoordinator {
       selectedComponent == .media ? nil : mediaSessionID
   }
 
+  func endDisplayInteraction() {
+    let target = selectedComponent == .priorities || level == .expanded ? restingLevel : level
+    guard isHovering || isHoverPreviewed || level != target else { return }
+    isHovering = false
+    isHoverPreviewed = false
+    level = target
+    transitionCause = .displayLifecycle
+    publish()
+  }
+
   func setSurfaceAvailable(_ isAvailable: Bool) {
     guard isSurfaceAvailable != isAvailable else {
       return
     }
     isSurfaceAvailable = isAvailable
+    if !isAvailable {
+      isHovering = false
+      isHoverPreviewed = false
+      if userExpanded { level = restingLevel }
+    }
     isAwaitingReconciliation = true
     transitionCause = .displayLifecycle
     publish()
@@ -380,6 +587,7 @@ final class SurfaceNavigationCoordinator {
   }
 
   private func publish() {
+    if level != .expanded { userExpanded = false }
     generation &+= 1
     onStateChange(state)
   }

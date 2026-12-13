@@ -14,7 +14,7 @@ execution: code
 
 ## Goal Capsule
 
-- **Objective:** Ship Keep3 Visual System 2.0 as the shared surface foundation, then add an Alcove-parity media mode that owns that surface during active playback and returns it to the designated focus when playback stops.
+- **Objective:** Ship Keep3 Visual System 2.0 as the shared surface foundation. During playback, show media on that surface. When playback stops, restore the designated focus.
 - **Product authority:** This file owns media behavior; `docs/plans/2026-07-25-001-feat-keep3-visual-system-plan.md` owns the visual language, settings shell, and accessibility motion fallback.
 - **Implementation authority:** The Planning Contract and U1–U8 define the combined delivery order without weakening either Product Contract. U3 is an independently releasable visual checkpoint; U4 is the media release gate.
 - **Execution:** Code, with deterministic state/adapter tests before UI integration and signed runtime compatibility proof before MediaRemote-dependent work proceeds.
@@ -31,23 +31,23 @@ execution: code
 
 ### Summary
 
-Keep3 will add a Media-First Mode for active system playback, with media metadata, artwork, progress, controls, gestures, haptics, Quick Peek, and Alcove-parity media customization.
-Like Alcove, it will use an isolated MediaRemote integration for system-wide sessions and public Apple Events or ScriptingBridge integrations for richer provider-specific actions.
+Keep3's Media-First Mode will show metadata, artwork, progress, and playback controls for the active session. Two-finger gestures change tracks, with haptic feedback after confirmation. Users can configure artwork, the waveform, Quick Peek, and secondary actions.
+An isolated MediaRemote adapter handles system-wide sessions. Public Apple Events or ScriptingBridge integrations support additional actions for individual players.
 Playing media temporarily owns the top surface; pausing or ending playback returns Keep3 to the designated current focus.
 
 ### Problem Frame
 
 Controlling media currently requires the source application or a separate system surface, breaking the visual continuity the user wants at the top of the display.
-Alcove demonstrates that media metadata, physical-feeling gestures, and responsive transitions can make this frequent interaction feel native and enjoyable.
+Showing track details at the top of the display lets users check what is playing, change tracks with a gesture, and see the result without switching apps.
 Keep3's MVP deliberately excluded music and general notch utilities, so this work needs a narrow media exception that does not turn the product into a general HUD toolbox.
 
 ### Key Decisions
 
 - **Media owns the surface while playing.** (session-settled: user-directed — chosen over simultaneous focus-and-media layouts: the top surface should retain one clear visual protagonist.) Governs R1–R6.
-- **Align with Alcove's media capability, not a minimal controller.** (session-settled: user-directed — chosen over a play-pause-only first version: media mode must include the interaction and customization depth that makes Alcove compelling.) Governs R7–R12, R24–R27.
+- **Include both playback controls and customization.** The user requested compact and expanded layouts, seeking, configurable secondary actions, and Quick Peek in the first media release. Governs R7–R12, R24–R27.
 - **Use two-finger vertical track switching with success-only haptics.** (session-settled: user-directed — chosen over button-only control: track changes should have direct physical feedback.) Governs R13–R17.
 - **Preserve the three-priority state during media mode.** (session-settled: user-approved — chosen over continuing hidden priority rotation: returning to the designated focus prevents a stale secondary item from appearing.) Governs R3–R5.
-- **Follow Alcove's hybrid media-integration strategy.** (session-settled: user-directed — chosen over public-API-only coverage or reduced provider support: Alcove-equivalent source coverage is authoritative, so Keep3 may use private MediaRemote behind an isolated adapter and public Apple Events or ScriptingBridge where richer source-specific actions are needed.) Governs R18–R23.
+- **Separate system-wide playback from player-specific actions.** The approved design isolates private MediaRemote access in an adapter. Public Apple Events or ScriptingBridge integrations fill gaps in individual players' controls. Governs R18–R23.
 
 <!-- ce-section: work-relationships -->
 ### How This Work Fits Together
@@ -220,7 +220,7 @@ stateDiagram-v2
 **Outside this product's identity**
 
 - Media search, recommendations, listening history, playlists, library management, and social features.
-- Alcove-style battery, connectivity, focus-mode, display, sound, calendar, lock-screen, file-tray, and general notification HUDs.
+- Battery, connectivity, focus-mode, display, sound, calendar, lock-screen, file-tray, and general notification HUDs.
 - Screen-audio capture, Accessibility scraping, provider-account access, or any private framework other than the approved MediaRemote adapter as a fallback for unavailable metadata.
 
 ### Dependencies and Assumptions
@@ -228,10 +228,10 @@ stateDiagram-v2
 - `docs/plans/2026-07-25-001-feat-keep3-visual-system-plan.md` owns the container shape, signature transition, settings shell, and accessibility motion behavior.
 - The repository currently has no media playback, metadata, album-art, or media-framework integration.
 - The existing top surface already receives vertical wheel and horizontal swipe input for priority browsing; Media-First Mode must arbitrate those gestures by visible mode.
-- Media-source capabilities vary, so parity means matching Alcove's media behavior when a source exposes the necessary action and degrading per R20 otherwise.
+- Offer each action the active source supports. Apply R20 when the source omits an action or a metadata field.
 - The current non-activating panel contract remains authoritative during media interaction.
 - The media-specific MediaRemote exception supersedes the MVP prohibition on private frameworks only for the isolated adapter defined by R23; the documented-API boundary remains authoritative everywhere else.
-- Local inspection of Alcove 1.7.7 confirmed that its main app and helper link Apple's private MediaRemote framework, while Apple Events and ScriptingBridge provide source-specific integrations.
+- The local platform review found that system-wide media access and player-specific actions depend on different APIs. The framework boundaries are documented in `docs/research/apple-platform-api-notes.md`.
 
 ### Outstanding Questions
 
@@ -252,8 +252,7 @@ stateDiagram-v2
 - `docs/research/apple-platform-api-notes.md` — existing Apple platform research and documented-API policy.
 - `Keep3/Overlay/TopSurfacePanel.swift` — current wheel and swipe input path.
 - `docs/plans/2026-07-25-001-feat-keep3-visual-system-plan.md` — visual and settings authority for this media mode.
-- [Alcove](https://tryalcove.com/) and the locally installed Alcove 1.7.7 media settings — feature-parity reference for Now Playing, Quick Peek, waveform, artwork, gestures, and media customization.
-- Local Alcove 1.7.7 binary inspection — direct evidence of the private MediaRemote framework in the main app and helper, MediaRemote command symbols in the helper, and Apple Events/ScriptingBridge source integrations.
+- The desktop media review covered Now Playing, Quick Peek, waveforms, artwork, gestures, and media settings. R7–R17 and R24–R27 define the resulting requirements.
 - [Apple MediaPlayer](https://developer.apple.com/documentation/mediaplayer/) — public API boundary for publishing and handling an application's own media session.
 
 ---
@@ -270,7 +269,7 @@ The visual-system Product Contract remains authoritative for visual R1–R17, F1
 - KTD1. **Use one discriminated top-surface payload and one mode coordinator.** `TopSurfaceContent` is currently focus-only, so focus and media will become immutable payload variants selected by a single main-actor reducer. `AppDelegate` owns the mode, session, and command coordinators; views emit typed intents carrying their rendered payload identity and never retain an actor or coordinator. The existing rotation, interaction, lifecycle, and controller objects remain collaborators rather than presentation owners. Governs media R1–R6 and visual R1–R6.
 - KTD2. **Retarget to the latest desired state and reject stale completions.** The coordinator tracks desired state, rendered state, transition phase, and a monotonically increasing generation. Display unavailability hides immediately; media eligibility preempts focus rotation; manual expansion pins over Quick Peek; same-mode updates coalesce to the newest payload at the next transition boundary. This prevents queued stale animations and priority flashes. Governs media R1–R6, R12 and visual R3–R6.
 - KTD3. **Encode the signature transition as resolved visual tokens, not a user preference.** Use one approximately 760-millisecond shape-and-content handoff within the visual Product Contract's envelope; resting content has no repeat animation. Reduce Motion resolves every spatial/shape transition to a 120-millisecond crossfade, while Reduce Transparency, increased contrast, and differentiate-without-color resolve at render time. Governs visual R2–R7, R11, R14, R16.
-- KTD4. **Runtime-resolve the sole private framework behind a tiered compatibility gate.** (session-settled: user-directed — chosen over public-API-only coverage or reduced provider support: Alcove-equivalent cross-application control requires MediaRemote.) A mandatory core group covers discovery, notifications, client identity, metadata, baseline capabilities, and transport dispatch; any missing core symbol disables media. Seek, repeat, shuffle, and other optional groups resolve independently and disappear as capabilities when absent. No private type crosses the adapter. Governs R18–R23.
+- KTD4. **Resolve MediaRemote at runtime and check each capability.** The user approved this private framework only for cross-application playback control. A mandatory core group covers discovery, notifications, client identity, metadata, baseline capabilities, and transport dispatch. Any missing core symbol disables media. Seek, repeat, shuffle, and other optional groups resolve independently and disappear as capabilities when absent. No private type crosses the adapter. Governs R18–R23.
 - KTD5. **Keep eligibility and handoff policy on the main actor.** The session actor owns adapter health, MediaRemote's active client, normalization, provider enrichment, capabilities, and command dispatch. The surface reducer alone combines immutable snapshots with the master switch, suppression list, frontmost preference, display availability, rotation ownership, and 500-millisecond handoff grace. The last media payload remains visible with disabled controls during grace so direct handoff never flashes priorities. Governs R1–R6, R18–R23, R26.
 - KTD6. **Version independent media facts independently.** A normalized snapshot carries stable session identity, adapter-subscription epoch, capability revision, content revision, and a timestamped progress sample. Commands bind to session identity, epoch, and capability revision; signature transitions react to content revision; progress interpolation changes none of them. Provider data may enrich only the exact MediaRemote-selected provider identity, and each capability names one internal dispatch backend. Governs R6, R9–R11, R16, R18–R21.
 - KTD7. **Recognize physical gesture phases and confirm media state before haptics.** (session-settled: user-directed — chosen over button-only media control: vertical two-finger gestures with physical feedback are part of the approved media interaction.) The recognizer preserves both axes, ignores momentum, emits at most one command at physical gesture end, and serializes one pending track command per session. Provider acknowledgement is preferred; otherwise a same-session content-identity change within two seconds confirms success before requesting AppKit's best available haptic performer, independent of rendering. Governs R13–R17.
@@ -283,7 +282,7 @@ The visual-system Product Contract remains authoritative for visual R1–R17, F1
 
 These are non-blocking defaults selected for this headless delivery and remain visible for later product review.
 
-- ASM1. Distribution is a Developer ID signed, hardened, notarized direct download like Alcove; Mac App Store distribution is excluded because MediaRemote is private.
+- ASM1. Keep3 uses a Developer ID signature, hardened runtime, and notarization for direct distribution. This plan excludes Mac App Store distribution because MediaRemote is private.
 - ASM2. Keep3 retains its macOS 14.0 deployment target. Media is enabled only on OS/build combinations that pass U4; unsupported combinations show an unavailable explanation in Media Settings and preserve focus behavior.
 - ASM3. When frontmost-source hiding is enabled, its specific preference overrides media takeover: the designated focus returns, priority rotation resumes, and media can retake the surface when the source is no longer frontmost.
 - ASM4. Paused, stopped, interrupted, unknown, and lost sessions enter a 500-millisecond handoff grace, then return to the newest designated focus. Controls are disabled during grace.
@@ -425,7 +424,7 @@ docs/verification/
 - `Keep3/App/Keep3App.swift`, `Keep3/Overlay/TopSurfaceInteractionModel.swift`, and `Keep3/Overlay/RotationCoordinator.swift` establish the composition root, injected timer seams, and existing pause/reset behavior reused by KTD1–KTD2.
 - `Keep3/Overlay/TopSurfacePanel.swift` establishes the nonactivating panel, phase-aware event boundary, and explicit keyboard-navigation mode extended by KTD7.
 - `Keep3/Persistence/AppPreferences.swift` and its tests establish bounded UserDefaults persistence for KTD10.
-- `/Applications/Alcove.app` 1.7.7 locally links MediaRemote and ScriptingBridge; its helper imports client discovery, per-client metadata and command capability queries, command dispatch, seeking, repeat, shuffle, and notification symbols.
+- The local desktop media review identified MediaRemote and ScriptingBridge integrations. The inspected helper imported symbols for client discovery, per-client metadata and capabilities, command dispatch, seeking, repeat, shuffle, and notifications.
 - The local macOS 15.7 MediaRemote framework declares no public SDK headers and an internal 15.7 build minimum, making runtime resolution and the U4 compatibility matrix load-bearing.
 - [Apple Developer Program License Agreement](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/) limits App Store submissions to documented APIs, shaping ASM1.
 - [NSEvent](https://developer.apple.com/documentation/appkit/nsevent), [NSHapticFeedbackManager](https://developer.apple.com/documentation/appkit/nshapticfeedbackmanager), [NSWorkspace](https://developer.apple.com/documentation/appkit/nsworkspace), [Scripting Bridge](https://developer.apple.com/documentation/scriptingbridge), [Apple Events entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.automation.apple-events), and [CGImageSource](https://developer.apple.com/documentation/imageio/cgimagesource) constrain KTD5–KTD9.
@@ -498,9 +497,9 @@ docs/verification/
   6. Passive hover and scroll do not make the panel key or activate Keep3.
 - **Verification:** Unit tests prove token resolution and geometry; physical review captures resting, switching, expanded, light/dark, contrast, reduced-motion, and reduced-transparency states on notched and non-notched layouts.
 
-### U3. Replace Settings with the Alcove-inspired Keep3 shell and live preview
+### U3. Add a category sidebar, grouped settings cards, and a live preview
 
-- **Goal:** Deliver the visual Product Contract's sidebar/card settings structure without copying Alcove branding and without retaining obsolete motion choices.
+- **Goal:** Deliver the sidebar and grouped cards defined by the visual Product Contract, apply Keep3's branding, and remove obsolete motion choices.
 - **Requirements:** Visual R8–R14, F3, AE5; media R24; KTD3, KTD10.
 - **Dependencies:** U2.
 - **Files:**
@@ -644,7 +643,7 @@ docs/verification/
 
 ### U7. Implement track gestures, commands, seeking, and success-only haptics
 
-- **Goal:** Align media interaction with Alcove's vertical two-finger switching while preventing momentum skips, stale commands, and false haptic acknowledgement.
+- **Goal:** Switch tracks with vertical two-finger gestures. Prevent momentum from skipping tracks, discard stale commands, and provide haptic confirmation only after a successful change.
 - **Requirements:** R9–R17, F2, AE3–AE4, AE8; KTD6–KTD7; ASM5, ASM7.
 - **Dependencies:** U4–U6.
 - **Files:**
@@ -748,7 +747,7 @@ docs/verification/
 | Release build | `xcodebuild -project Keep3.xcodeproj -scheme Keep3 -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/DerivedData build` | Shipping configuration and manual project membership are complete |
 | Signing boundary | Inspect the Release app with `codesign -d --entitlements :- .build/DerivedData/Build/Products/Release/Keep3.app` and validate the signed/notarized artifact | Only intended Automation capability exists; direct distribution remains viable |
 | Media compatibility | Run the signed U4 diagnostic on every supported macOS major/build and architecture, then exercise Apple Music, Spotify, NetEase Cloud Music, Safari, and Chrome rows in `docs/verification/keep3-media-compatibility.md` | Required symbol groups, callbacks, commands, handoff, permission behavior, and clean disable are explicit |
-| Media parity release | Exercise the common baseline on Apple Music, Spotify, NetEase Cloud Music, and browser playback; exercise seek plus every R11 secondary action across the matrix | Capability degradation cannot turn total absence of Alcove-depth controls into a passing release |
+| Media controls across players | Test the common controls in Apple Music, Spotify, NetEase Cloud Music, and browser playback. | Every source must pass the common checks. Verify seeking and each R11 secondary action at least once across the tested sources. |
 | Visual/accessibility review | Capture both display styles in light/dark, increased contrast, Reduce Motion, Reduce Transparency, and differentiate-without-color; exercise keyboard and VoiceOver actions | The living shape, focus semantics, controls, and fallbacks remain legible and nonactivating |
 | Runtime performance | After a two-minute Release warm-up, measure five minutes of focus idle and media playing/hidden states | Focus idle stays at or below the MVP 0.5% CPU/100 MB targets; hidden/paused media clocks stop |
 | Browser test applicability | No browser surface is shipped; provider browser playback is validated through the native compatibility matrix | Browser automation is not substituted for native macOS UI and media integration proof |

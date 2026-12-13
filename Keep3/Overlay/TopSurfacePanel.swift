@@ -41,15 +41,18 @@ enum SurfaceFrameAnimationKind: Equatable, Sendable {
   case level
   case mediaTransient
 
-  func animation(reduceMotion: Bool) -> Animation? {
+  func animation(reduceMotion: Bool, expanding: Bool = true) -> Animation? {
     guard !reduceMotion else {
       return nil
     }
     switch self {
     case .none:
       return nil
-    case .level, .mediaTransient:
-      return .easeInOut(duration: 0.22)
+    case .level:
+      return expanding
+        ? .spring(duration: 0.40, bounce: 0.24) : .spring(response: 0.33, dampingFraction: 0.95)
+    case .mediaTransient:
+      return .spring(duration: 0.32, bounce: 0.1)
     }
   }
 }
@@ -58,20 +61,48 @@ enum TopSurfacePanelContent: Equatable {
   case focus(TopSurfaceContent)
   case media(MediaSurfacePayload)
   case calendar(CalendarSurfacePayload)
+  case pair(MediaSurfacePayload, CalendarSurfacePayload)
+  case notice(IslandNotice)
+
+  var isNotice: Bool {
+    if case .notice = self { return true }
+    return false
+  }
+
+  var identity: String {
+    switch self {
+    case .focus: "focus"
+    case .calendar: "calendar"
+    case .media: "media"
+    case .pair: "pair"
+    case .notice: "notice"
+    }
+  }
+
+  var transitionIdentity: String { identity + (level == .expanded ? ".expanded" : ".closed") }
+
+  var containerIdentity: String {
+    // The media view owns the accessibility focus that survives a level change.
+    if case .media = self { return identity }
+    return transitionIdentity
+  }
 
   var level: SurfaceLevel {
     switch self {
     case .focus(let content): content.level
     case .media(let payload): payload.level
     case .calendar(let payload): payload.level
+    case .pair: .expanded
+    case .notice: .compact
     }
   }
 
   private var component: SurfaceComponentID {
     switch self {
     case .focus: .priorities
-    case .media: .media
+    case .media, .pair: .media
     case .calendar: .calendar
+    case .notice: .priorities
     }
   }
 
@@ -80,6 +111,8 @@ enum TopSurfacePanelContent: Equatable {
     case .focus(let content): content.navigationContext.transitionCause
     case .media(let payload): payload.navigationContext.transitionCause
     case .calendar(let payload): payload.navigationContext.transitionCause
+    case .pair(let media, _): media.navigationContext.transitionCause
+    case .notice: .contentUpdate
     }
   }
 
@@ -87,6 +120,10 @@ enum TopSurfacePanelContent: Equatable {
     from previous: Self, keyboardNavigationActive: Bool
   ) -> SurfaceFrameAnimationKind {
     guard !keyboardNavigationActive else { return .none }
+    if previous.isNotice != isNotice { return .mediaTransient }
+    if previous.identity != identity, previous.level == .expanded && level == .expanded {
+      return .level
+    }
     if [.pointer, .gesture].contains(transitionCause),
       previous.level != level || previous.component != component
     {
@@ -105,6 +142,7 @@ enum TopSurfacePanelContent: Equatable {
     case .focus(let content): content.isHovered && content.level != .expanded
     case .media(let payload): payload.isHovered && payload.level != .expanded
     case .calendar(let payload): payload.isHovered && payload.level != .expanded
+    case .pair, .notice: false
     }
   }
 
@@ -117,7 +155,9 @@ enum TopSurfacePanelContent: Equatable {
         hasAlternativeComponents: content.navigationContext
           .hasAlternative(to: .priorities)
       )
-    case .media(let payload):
+    case .notice:
+      return .init(accessibilityInstructions: "点按查看，Escape 关闭")
+    case .media(let payload), .pair(let payload, _):
       return TopSurfaceKeyboardNavigationGuidance.media(
         capabilities: payload.session?.capabilities ?? [],
         level: payload.level,
@@ -128,7 +168,8 @@ enum TopSurfacePanelContent: Equatable {
       return TopSurfaceKeyboardNavigationGuidance.calendar(
         level: payload.level,
         hasAlternativeComponents: payload.navigationContext
-          .hasAlternative(to: .calendar)
+          .hasAlternative(to: .calendar),
+        showingMonth: payload.agenda.month != nil
       )
     }
   }
@@ -145,20 +186,41 @@ struct TopSurfaceActions {
   var onBrowse: (TopSurfaceBrowseDirection) -> Void = { _ in }
   var onOpenItem: () -> Void = {}
   var onOpenKeep3: () -> Void = {}
-  var onShowPriorities: () -> Void = {}
   var onHideTitle: () -> Void = {}
   var onMediaAction: (MediaSurfaceAction) -> Void = { _ in }
+
+  var onCycle: () -> Void = {}
+  var onTopEdge: () -> Void = {}
+  var onSelectExpanded: (ExpandedSurfaceChoice) -> Void = { _ in }
+  var onOpenCalendar: (CalendarEvent?) -> Void = { _ in }
+  var onJoinMeeting: (CalendarEvent) -> Void = { _ in }
+  var onCalendarAgenda: (CalendarAgendaAction) -> Void = { _ in }
+  var onOpenNotice: () -> Void = {}
+  var onLeftHover: (Bool) -> Void = { _ in }
+  var onChangeVolume: (Double) -> Void = { _ in }
+  var onInteractionScreenChanged: () -> Void = {}
+  var onInteractionScreenLost: () -> Void = {}
 
   func navigate(_ direction: TopSurfaceBrowseDirection, in content: TopSurfacePanelContent) {
     switch content {
     case .focus: onBrowse(direction)
-    case .media: onMediaAction(direction == .previous ? .previous : .next)
-    case .calendar: break
+    case .media, .pair: onMediaAction(direction == .previous ? .previous : .next)
+    case .calendar(let calendar):
+      guard calendar.level == .expanded, let month = calendar.agenda.month,
+        let target = month.calendar.date(
+          byAdding: .day, value: direction == .previous ? -1 : 1, to: month.selection)
+      else { return }
+      onCalendarAgenda(.select(target))
+    case .notice: break
     }
   }
 
   func openItem(in content: TopSurfacePanelContent) {
     if case .focus = content { onOpenItem() }
+    if case .calendar(let payload) = content, payload.agenda.month != nil {
+      onOpenCalendar(nil)
+      return
+    }
     onDismiss()
   }
 }
@@ -191,6 +253,17 @@ struct TopSurfacePanelState: Equatable {
   var presentationStyle: TopSurfacePresentationStyle {
     layout.presentationStyle
   }
+
+  func hoverFrame(reduced: Bool) -> CGRect {
+    let frame = layout.surfaceFrameInPanel
+    guard !reduced, content.showsHoverEffect else { return frame }
+    let lift = IslandMotion(
+      hovering: true, pressed: false, expanded: false, travel: .zero, reduced: false)
+    let floating = TopSurfaceHoverEffect(isActive: true)
+    let width = frame.width * (presentationStyle.isAttached ? lift.horizontal : floating.scaleX)
+    let height = frame.height * (presentationStyle.isAttached ? lift.vertical : floating.scaleY)
+    return CGRect(x: frame.midX - width / 2, y: frame.maxY - height, width: width, height: height)
+  }
 }
 
 @MainActor
@@ -198,6 +271,34 @@ private final class TopSurfacePanelPresentation: ObservableObject {
   @Published private(set) var state: TopSurfacePanelState
   let actions: TopSurfaceActions
   let keyboard = TopSurfaceKeyboardSession()
+  @Published var render = IslandRenderOptions()
+  @Published var travel = SurfaceTravel.zero
+  @Published var pressed = false
+  @Published private(set) var inTransition = false
+  private var transition: Task<Void, Never>?
+  private var transitionID: UInt64 = 0
+  let snapshots = IslandSnapshotStore()
+
+  func prepareTransition(expanding: Bool, animated: Bool) {
+    transition?.cancel()
+    transitionID &+= 1
+    let token = transitionID
+    inTransition = animated
+    guard animated else { return }
+    transition = Task { @MainActor [weak self] in
+      do {
+        try await Task.sleep(for: .milliseconds(expanding ? 215 : 165))
+        guard self?.transitionID == token else { return }
+        self?.inTransition = false
+      } catch { return }
+    }
+  }
+
+  func stop() {
+    transition?.cancel()
+    transition = nil
+    snapshots.clear()
+  }
 
   init(layout: SurfaceLayout, content: TopSurfacePanelContent, actions: TopSurfaceActions) {
     state = TopSurfacePanelState(layout: layout, content: content, frameAnimationKind: .none)
@@ -205,13 +306,32 @@ private final class TopSurfacePanelPresentation: ObservableObject {
   }
 
   func update(layout: SurfaceLayout, content: TopSurfacePanelContent) {
-    let animation = content.frameAnimation(
+    guard state.content != content || state.layout != layout else { return }
+    var animation = content.frameAnimation(
       from: state.content, keyboardNavigationActive: keyboard.isActive
     )
+    let sameLevel = state.content.level == content.level
+    if !keyboard.isActive, animation == .none, sameLevel,
+      layout.panelFrame == state.layout.panelFrame
+    {
+      if layout.surfaceFrameInPanel == state.layout.surfaceFrameInPanel {
+        // A second publication in the same run loop must not cancel a
+        // geometry change the first publication is about to render.
+        animation = state.frameAnimationKind
+      } else if content.level == .expanded || state.content.identity != content.identity {
+        animation = .mediaTransient
+      }
+    }
     let next = TopSurfacePanelState(
       layout: layout, content: content, frameAnimationKind: animation
     )
-    if state != next { state = next }
+    if state.content.level != content.level {
+      prepareTransition(
+        expanding: content.level == .expanded,
+        animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+          && !keyboard.isActive && animation != .none)
+    }
+    state = next
   }
 }
 
@@ -223,6 +343,34 @@ final class TopSurfacePanel: NSPanel {
   private let eventView: TopSurfaceEventView
   private let presentation: TopSurfacePanelPresentation
   private var keyboardEventMonitor: Any?
+  private var edgePressed = false
+  private var trackingScroll = false
+  var onPointerActivity: (() -> Void)?
+  var displayTop: CGFloat?
+  func containsTopEdge(_ point: CGPoint) -> Bool {
+    rendered.layout.containsEdge(point, screenTop: displayTop)
+  }
+
+  func configure(_ render: IslandRenderOptions) {
+    if presentation.render != render { presentation.render = render }
+    sharingType = render.preferences.hideInCapture ? .none : .readOnly
+  }
+
+  func showTravel(_ travel: SurfaceTravel) {
+    guard presentation.travel != travel else { return }
+    presentation.travel = travel
+  }
+
+  func purgeSnapshots() { presentation.snapshots.clear() }
+
+  func retire() {
+    endKeyboardNavigation()
+    edgePressed = false
+    trackingScroll = false
+    onPointerActivity = nil
+    presentation.stop()
+    orderOut(nil)
+  }
 
   var rendered: TopSurfacePanelState { presentation.state }
   var isKeyboardNavigationActive: Bool { presentation.keyboard.isActive }
@@ -277,11 +425,14 @@ final class TopSurfacePanel: NSPanel {
   }
 
   func update(layout: SurfaceLayout, content: TopSurfacePanelContent) {
-    setFrame(layout.panelFrame, display: true)
+    let staysExpanded = rendered.content.level == .expanded && content.level == .expanded
+    if frame != layout.panelFrame { setFrame(layout.panelFrame, display: true) }
     presentation.update(layout: layout, content: content)
     hasShadow = rendered.presentationStyle.hasPanelShadow
     // Updating the tracking area may synchronously request a new presentation.
-    eventView.updateActiveFrame(layout.surfaceFrameInPanel)
+    eventView.updateActiveFrame(
+      rendered.hoverFrame(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion),
+      preservingHover: staysExpanded)
   }
 
   func beginKeyboardNavigation(
@@ -353,10 +504,81 @@ final class TopSurfacePanel: NSPanel {
   }
 
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown || event.type == .otherMouseDown || event.type == .scrollWheel {
+      onPointerActivity?()
+    }
+    if event.type == .scrollWheel,
+      routeScroll(event, point: convertPoint(toScreen: event.locationInWindow))
+    {
+      return
+    }
+    if handlePointerEvent(event, inScreen: convertPoint(toScreen: event.locationInWindow)) {
+      return
+    }
     if event.type == .keyDown, routeKeyboardEvent(event) {
       return
     }
     super.sendEvent(event)
+  }
+
+  /// Accept only the thin central seam here. The outer wings keep their own controls.
+  @discardableResult
+  func handlePointerEvent(_ event: NSEvent, inScreen point: CGPoint) -> Bool {
+    let layout = rendered.layout
+    switch event.type {
+    case .otherMouseDown where event.buttonNumber == 2:
+      guard layout.surfaceFrameInScreen.contains(point), rendered.content.level == .expanded,
+        presentation.render.preferences.swipeToCycle
+      else { return false }
+      presentation.actions.onCycle()
+      return true
+    case .leftMouseDown:
+      edgePressed = rendered.content.level != .expanded && containsTopEdge(point)
+      presentation.pressed = layout.surfaceFrameInScreen.contains(point)
+      return edgePressed
+    case .leftMouseUp:
+      presentation.pressed = false
+      guard edgePressed else { return false }
+      edgePressed = false
+      if containsTopEdge(point) { presentation.actions.onTopEdge() }
+      return true
+    case .leftMouseDragged where edgePressed:
+      presentation.pressed = containsTopEdge(point)
+      return true
+    default: return false
+    }
+  }
+
+  /// Own the complete sequence even if a SwiftUI control is replaced under
+  /// the pointer. An overflowing detail list keeps its own scrolling.
+  func routeScroll(_ event: NSEvent, point: CGPoint) -> Bool {
+    if event.phase.contains(.began) {
+      let horizontal: Bool
+      if case .calendar = rendered.content {
+        horizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+      } else {
+        horizontal = false
+      }
+      trackingScroll =
+        event.hasPreciseScrollingDeltas && scrollBounds.contains(point)
+        && (horizontal || !eventView.scrollsDetails(at: convertPoint(fromScreen: point)))
+    }
+    guard trackingScroll else { return false }
+    if !event.phase.intersection([.ended, .cancelled]).isEmpty || !event.momentumPhase.isEmpty {
+      trackingScroll = false
+    }
+    forwardScroll(event, point: point)
+    return true
+  }
+
+  var scrollBounds: CGRect {
+    let active = rendered.hoverFrame(
+      reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    return rendered.layout.scrollFrameInScreen.union(convertToScreen(active))
+  }
+
+  func forwardScroll(_ event: NSEvent, point: CGPoint) {
+    eventView.handleScroll(event, location: point)
   }
 
   private func routeKeyboardEvent(_ event: NSEvent) -> Bool {
@@ -397,42 +619,120 @@ private struct TopSurfaceRootView: View {
   @ObservedObject var presentation: TopSurfacePanelPresentation
   @ObservedObject var keyboard: TopSurfaceKeyboardSession
 
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.displayScale) private var scale
+
   var body: some View {
     let state = presentation.state
     let layout = state.layout
-    let isHovered = state.content.showsHoverEffect
-    let hoverEffect = TopSurfaceHoverEffect(isActive: isHovered)
-    ZStack(alignment: .topLeading) {
-      content(for: state)
-        .transition(.identity)
+    let content = state.content
+    let isHovered = content.showsHoverEffect
+    let expanded = content.level == .expanded
+    let travel = presentation.travel
+    let options = presentation.render.preferences
+    let motion = IslandMotion(
+      hovering: isHovered, pressed: presentation.pressed,
+      expanded: expanded, travel: travel, reduced: reduceMotion)
+    let softHover = TopSurfaceHoverEffect(isActive: isHovered && !reduceMotion)
+    let floating = !state.presentationStyle.isAttached && travel == .zero
+    let shrink = presentation.pressed && isHovered && !reduceMotion
+    let outline = IslandOutline(layout: layout, content: content)
+    let geometry = layout.surfaceFrameInPanel
+    let visible = content.level != .hardware || content.hasPreview
+    let animate = !reduceMotion && !keyboard.isActive
+    let shapeAnimation: Animation? =
+      animate ? state.frameAnimationKind.animation(reduceMotion: false, expanding: expanded) : nil
+    let center = layout.centerInSwiftUICoordinates
+    let changes = content.transitionIdentity
+    let backdrop =
+      options.progressiveBlur && expanded && !reduceTransparency
+      && !presentation.inTransition
+    ZStack(alignment: .top) {
+      if backdrop {
+        IslandDiffusion()
+          .frame(width: geometry.width + 24, height: 56)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+          .position(x: center.x, y: outline.box.maxY - 8)
+          .animation(shapeAnimation, value: geometry)
+          .transition(.opacity)
+      }
+      ZStack(alignment: .top) {
+        Color.black.opacity(visible ? backgroundOpacity(state) : 0)
+          .allowsHitTesting(false)
+        ZStack {
+          self.content(for: state)
+            .frame(width: geometry.width, height: geometry.height)
+            .id(content.containerIdentity)
+            .transition(animate ? .islandSwap : .identity)
+            .contextMenu {
+              if !content.isNotice {
+                Button("使用键盘导航", systemImage: "keyboard") {
+                  presentation.actions.onRequestKeyboardNavigation()
+                }
+                if expanded && options.swipeToCycle {
+                  Button("切换内容", systemImage: "rectangle.2.swap") { presentation.actions.onCycle() }
+                }
+                if expanded {
+                  Button("收起", systemImage: "chevron.up") { presentation.actions.onDismiss() }
+                }
+              }
+            }
+        }
         .frame(
-          width: layout.surfaceFrameInPanel.width,
-          height: layout.surfaceFrameInPanel.height
+          width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .top
         )
-        .position(layout.centerInSwiftUICoordinates)
-        .scaleEffect(
-          x: hoverEffect.scaleX,
-          y: hoverEffect.scaleY,
-          anchor: .top
-        )
+        .offset(x: center.x - layout.panelFrame.width / 2, y: outline.box.minY)
+        .animation(animate ? .easeOut(duration: 0.18) : nil, value: changes)
+      }
+      .mask {
+        outline.fill(.white)
+          .animation(shapeAnimation, value: outline.animatableData)
+      }
+      .overlay {
+        if visible && options.contrastOutline {
+          outline.stroke(
+            LinearGradient(
+              colors: [.white.opacity(0), .white.opacity(0.11), .white.opacity(0.20)],
+              startPoint: .top,
+              endPoint: UnitPoint(x: 0.5, y: geometry.height / layout.panelFrame.height)),
+            lineWidth: 1 / max(1, scale)
+          )
+          .animation(shapeAnimation, value: outline.animatableData)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+        }
+      }
     }
-    .frame(
-      width: layout.panelFrame.width,
-      height: layout.panelFrame.height,
-      alignment: .topLeading
+    .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .top)
+    .scaleEffect(
+      x: floating ? softHover.scaleX * (shrink ? 0.96 : 1) : motion.horizontal,
+      y: floating ? softHover.scaleY * (shrink ? 0.90 : 1) : motion.vertical, anchor: .top
+    )
+    .offset(x: motion.offset)
+    .animation(
+      animate && travel == .zero ? .spring(response: 0.26, dampingFraction: 0.91) : nil,
+      value: travel
     )
     .animation(
-      state.frameAnimationKind.animation(reduceMotion: reduceMotion),
-      value: layout.surfaceFrameInPanel
+      animate ? .easeOut(duration: presentation.pressed ? 0.08 : 0.15) : nil,
+      value: presentation.pressed
     )
-    .animation(
-      !reduceMotion ? .easeOut(duration: 0.16) : nil,
-      value: isHovered
-    )
-    .environment(
-      \.isTopSurfaceKeyboardNavigationActive,
-      keyboard.isActive
-    )
+    .animation(animate ? .spring(response: 0.25, dampingFraction: 0.85) : nil, value: isHovered)
+    .environment(\.hostedInIsland, true)
+    .environment(\.islandOptions, presentation.render)
+    .environment(\.islandTransitionInFlight, presentation.inTransition && !expanded)
+    .environment(\.islandSnapshots, presentation.snapshots)
+    .environment(\.isTopSurfaceKeyboardNavigationActive, keyboard.isActive)
+  }
+
+  private func backgroundOpacity(_ state: TopSurfacePanelState) -> Double {
+    if state.presentationStyle.isAttached || reduceTransparency { return 1 }
+    switch state.content {
+    case .focus(let value): return value.appearance.backgroundOpacity
+    case .media(let value): return value.appearance.backgroundOpacity
+    case .calendar, .notice, .pair: return 0.96
+    }
   }
 
   @ViewBuilder private func content(for state: TopSurfacePanelState) -> some View {
@@ -452,16 +752,33 @@ private struct TopSurfaceRootView: View {
         onOpenKeep3: actions.onOpenKeep3,
         onHideTitle: actions.onHideTitle
       )
+    case .notice(let notice):
+      IslandNoticeView(
+        notice: notice, style: state.presentationStyle,
+        size: size, onOpen: actions.onOpenNotice,
+        onDismissReminder: { actions.onCalendarAgenda(.dismissReminder($0)) })
+    case .pair(let media, let calendar):
+      IslandPairView(
+        media: media, calendar: calendar,
+        style: state.presentationStyle, size: size, actions: actions)
     case .media(let media):
       MediaSurfaceView(
         payload: media,
         presentationStyle: state.presentationStyle,
         surfaceSize: size,
-        onAction: actions.onMediaAction,
-        onShowPriorities: actions.onShowPriorities,
+        onAction: { action in
+          if action == .favorite || action == .repeatOne {
+            guard case .media(let current) = presentation.state.content,
+              media.matchesItemButton(action, current: current)
+            else { return }
+          }
+          actions.onMediaAction(action)
+        },
         onActivateSurface: actions.onActivateSurface,
         onRequestKeyboardNavigation: actions.onRequestKeyboardNavigation,
-        onSurfaceNavigation: actions.onSurfaceNavigation
+        onSurfaceNavigation: actions.onSurfaceNavigation,
+        onLeftHover: actions.onLeftHover, onSelectExpanded: actions.onSelectExpanded,
+        onChangeVolume: actions.onChangeVolume
       )
     case .calendar(let calendar):
       CalendarSurfaceView(
@@ -470,7 +787,9 @@ private struct TopSurfaceRootView: View {
         surfaceSize: size,
         onActivateSurface: actions.onActivateSurface,
         onRequestKeyboardNavigation: actions.onRequestKeyboardNavigation,
-        onSurfaceNavigation: actions.onSurfaceNavigation
+        onSurfaceNavigation: actions.onSurfaceNavigation,
+        onLeftHover: actions.onLeftHover, onJoinMeeting: actions.onJoinMeeting,
+        onOpenCalendar: actions.onOpenCalendar, onAgenda: actions.onCalendarAgenda
       )
     }
   }
@@ -489,6 +808,8 @@ struct TopSurfaceHoverEffect: Equatable {
 struct TopSurfaceHoverRegion: Equatable {
   private(set) var activeFrame: CGRect
   private(set) var isPointerInside = false
+  private var retainedFrame: CGRect?
+  var trackingFrame: CGRect { retainedFrame ?? activeFrame }
 
   init(activeFrame: CGRect) {
     self.activeFrame = activeFrame
@@ -496,17 +817,26 @@ struct TopSurfaceHoverRegion: Equatable {
 
   mutating func updateActiveFrame(
     _ frame: CGRect,
-    pointerLocation: CGPoint?
+    pointerLocation: CGPoint?,
+    preservingHover: Bool = false
   ) -> Bool? {
+    let previous = trackingFrame
     activeFrame = frame
+    retainedFrame = nil
+    // A switch to a shorter pane isn't a mouse exit. Keep tracking the
+    // original position until the pointer either enters the new pane or leaves.
+    if preservingHover, isPointerInside, let pointerLocation,
+      previous.contains(pointerLocation), !frame.contains(pointerLocation)
+    {
+      retainedFrame = previous.union(frame)
+    }
     return reconcile(pointerLocation: pointerLocation)
   }
 
   mutating func reconcile(pointerLocation: CGPoint?) -> Bool? {
-    guard let pointerLocation else {
-      return nil
-    }
-    let isInside = activeFrame.contains(pointerLocation)
+    guard let pointerLocation else { return nil }
+    let isInside = trackingFrame.contains(pointerLocation)
+    if activeFrame.contains(pointerLocation) || !isInside { retainedFrame = nil }
     guard isPointerInside != isInside else {
       return nil
     }
@@ -542,13 +872,13 @@ private final class TopSurfaceEventView: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
-  func updateActiveFrame(_ frame: CGRect) {
+  func updateActiveFrame(_ frame: CGRect, preservingHover: Bool) {
     guard hoverRegion.activeFrame != frame else {
       return
     }
     let hoverChange = hoverRegion.updateActiveFrame(
       frame,
-      pointerLocation: currentPointerLocation()
+      pointerLocation: currentPointerLocation(), preservingHover: preservingHover
     )
     updateTrackingAreas()
     if let hoverChange {
@@ -561,9 +891,11 @@ private final class TopSurfaceEventView: NSView {
       removeTrackingArea(hoverTrackingArea)
     }
 
+    var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
+    if hoverRegion.trackingFrame != hoverRegion.activeFrame { options.insert(.mouseMoved) }
     let area = NSTrackingArea(
-      rect: hoverRegion.activeFrame,
-      options: [.mouseEnteredAndExited, .activeAlways],
+      rect: hoverRegion.trackingFrame,
+      options: options,
       owner: self,
       userInfo: nil
     )
@@ -587,10 +919,30 @@ private final class TopSurfaceEventView: NSView {
     reconcileHover(at: convert(event.locationInWindow, from: nil))
   }
 
-  private func reconcileHover(at point: CGPoint) {
-    if let hoverChange = hoverRegion.reconcile(pointerLocation: point) {
-      presentation.actions.onHoverChanged(hoverChange)
+  override func mouseMoved(with event: NSEvent) {
+    if hoverRegion.trackingFrame != hoverRegion.activeFrame {
+      reconcileHover(at: convert(event.locationInWindow, from: nil))
     }
+    super.mouseMoved(with: event)
+  }
+
+  private func reconcileHover(at point: CGPoint) {
+    let previous = hoverRegion.trackingFrame
+    let change = hoverRegion.reconcile(pointerLocation: point)
+    if hoverRegion.trackingFrame != previous { updateTrackingAreas() }
+    if let change { presentation.actions.onHoverChanged(change) }
+  }
+
+  func scrollsDetails(at point: CGPoint) -> Bool {
+    let content = presentation.state.content
+    guard content.level == .expanded else { return false }
+    switch content {
+    case .focus, .calendar: break
+    case .media, .notice, .pair: return false
+    }
+    guard let scroll = hitTest(point)?.enclosingScrollView, let document = scroll.documentView
+    else { return false }
+    return document.frame.height > scroll.contentSize.height + 1
   }
 
   private func currentPointerLocation() -> CGPoint? {
@@ -604,10 +956,18 @@ private final class TopSurfaceEventView: NSView {
     let locationInScreen = window?.convertPoint(
       toScreen: event.locationInWindow
     )
+    handleScroll(event, location: locationInScreen)
+  }
+
+  func handleScroll(_ event: NSEvent, location locationInScreen: CGPoint?) {
+    let dx =
+      presentation.render.preferences.followsNaturalScrolling
+      ? event.scrollingDeltaX : -event.scrollingDeltaX
     presentation.actions.onScroll(
       SurfaceScrollEvent(
-        deltaX: event.scrollingDeltaX,
-        deltaY: event.scrollingDeltaY,
+        deltaX: dx,
+        deltaY: event.isDirectionInvertedFromDevice
+          ? event.scrollingDeltaY : -event.scrollingDeltaY,
         isPrecise: event.hasPreciseScrollingDeltas,
         physicalPhase: physicalPhase(for: event.phase),
         momentumPhase: momentumPhase(for: event.momentumPhase),
@@ -617,7 +977,9 @@ private final class TopSurfaceEventView: NSView {
   }
 
   override func swipe(with event: NSEvent) {
-    guard event.deltaX != 0 else {
+    guard event.deltaX != 0, !presentation.state.content.isNotice,
+      presentation.render.preferences.swipeToSkip
+    else {
       return
     }
     presentation.actions.navigate(
@@ -663,7 +1025,7 @@ private final class TopSurfaceEventView: NSView {
         deltaY: deltaY,
         isPrecise: true,
         physicalPhase: .began,
-        momentumPhase: .none
+        momentumPhase: .none, source: .keyboard
       )
     )
     presentation.actions.onScroll(
@@ -672,7 +1034,7 @@ private final class TopSurfaceEventView: NSView {
         deltaY: 0,
         isPrecise: true,
         physicalPhase: .ended,
-        momentumPhase: .none
+        momentumPhase: .none, source: .keyboard
       )
     )
   }
