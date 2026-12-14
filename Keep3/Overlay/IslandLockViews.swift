@@ -100,51 +100,131 @@ struct IslandLockLayout {
   }
 }
 
-struct IslandLockGlyph: View {
-  enum Motion { case close, open, preview, settled }
-  let motion: Motion
-  @Environment(\.accessibilityReduceMotion) private var reduced
-  @State private var raised: Bool
-  @State private var seated = false
+/// The long post stays in its socket. The shorter post must clear the case
+/// before the shackle can turn around the long post's vertical axis.
+struct IslandShacklePose: Equatable {
+  var lift: Double
+  var yaw: Double
 
-  init(_ motion: Motion) {
-    self.motion = motion
-    _raised = State(initialValue: motion != .open && motion != .settled)
+  static let closed = Self(lift: 0, yaw: 0)
+  static let open = Self(lift: 4, yaw: 45)
+  static let liftTime = 0.12
+  static let popTime = 0.065
+  static let popLift = open.lift + 0.75
+  static let turnTime = 0.16
+
+  private static let turn = UnitCurve.bezier(
+    startControlPoint: .init(x: 0.77, y: 0), endControlPoint: .init(x: 0.175, y: 1))
+
+  @KeyframesBuilder<Self>
+  static func movement(opening: Bool) -> some Keyframes<Self> {
+    KeyframeTrack(\.lift) {
+      if opening {
+        // Pop past the resting height, then settle before the hinge turns.
+        SpringKeyframe(popLift, duration: popTime, spring: .init(duration: popTime, bounce: 0.1))
+        SpringKeyframe(
+          open.lift, duration: liftTime - popTime,
+          spring: .init(duration: liftTime - popTime, bounce: 0.1), startVelocity: 0)
+        MoveKeyframe(open.lift)
+        LinearKeyframe(open.lift, duration: turnTime)
+      } else {
+        LinearKeyframe(open.lift, duration: turnTime)
+        SpringKeyframe(0, duration: liftTime, spring: .init(duration: liftTime, bounce: 0.1))
+        MoveKeyframe(0)
+      }
+    }
+    KeyframeTrack(\.yaw) {
+      if opening {
+        LinearKeyframe(0, duration: liftTime)
+        LinearKeyframe(open.yaw, duration: turnTime, timingCurve: turn)
+      } else {
+        LinearKeyframe(0, duration: turnTime, timingCurve: turn)
+        LinearKeyframe(0, duration: liftTime)
+      }
+    }
+  }
+}
+
+struct IslandLockSymbol: View {
+  let pose: IslandShacklePose
+
+  // The left post is fixed at x = 6. Project each point after lifting and
+  // turning around that vertical post, then stroke the rod at constant width.
+  func point(_ x: Double, _ y: Double) -> CGPoint {
+    let angle = pose.yaw * .pi / 180
+    let arm = x - 6
+    let depth = arm * sin(angle)
+    let scale = 36.0 / (36.0 + depth)
+    return CGPoint(x: 6 + arm * cos(angle) * scale, y: 10 + (y - pose.lift - 10) * scale)
   }
 
   var body: some View {
     ZStack {
       Path { p in
-        p.move(to: CGPoint(x: 6, y: 10))
-        p.addLine(to: CGPoint(x: 6, y: 6.7))
+        p.move(to: point(6, 15))
+        p.addLine(to: point(6, 6.7))
         p.addCurve(
-          to: CGPoint(x: 14, y: 6.7), control1: CGPoint(x: 6, y: 1.1),
-          control2: CGPoint(x: 14, y: 1.1))
-        p.addLine(to: CGPoint(x: 14, y: 10))
+          to: point(14, 6.7), control1: point(6, 1.1),
+          control2: point(14, 1.1))
+        p.addLine(to: point(14, 10))
       }
       .stroke(.white, style: StrokeStyle(lineWidth: 1.85, lineCap: .round))
-      .rotationEffect(.degrees(raised ? -30 : 0), anchor: UnitPoint(x: 0.3, y: 0.5))
-      .offset(y: raised ? -0.7 : 0)
+      .frame(width: 20, height: 20)
       RoundedRectangle(cornerRadius: 2.3, style: .continuous)
         .fill(.white).frame(width: 13, height: 9.8).offset(y: 4.2)
     }
     .frame(width: 20, height: 20)
-    .scaleEffect(reduced ? 1 : seated ? 1 : 0.93)
-    .accessibilityLabel(raised ? "已解锁" : "已锁定")
-    .task(id: motion) {
-      if reduced || motion == .settled {
-        seated = true
-        raised = motion == .open
-        return
+  }
+}
+
+struct IslandLockGlyph: View {
+  enum Motion { case close, open, preview, settled }
+  let motion: Motion
+  @Environment(\.accessibilityReduceMotion) private var reduced
+
+  init(_ motion: Motion) { self.motion = motion }
+
+  var body: some View { symbol(reduceMotion: reduced) }
+
+  @ViewBuilder
+  func symbol(reduceMotion: Bool) -> some View {
+    if reduceMotion || motion == .settled {
+      IslandLockSymbol(pose: motion == .open ? .open : .closed)
+        .accessibilityLabel(motion == .open ? "已解锁" : "已锁定")
+    } else {
+      MovingSymbol(motion).id(motion)
+    }
+  }
+
+  private struct MovingSymbol: View {
+    let motion: Motion
+    @State private var opened: Bool
+
+    init(_ motion: Motion) {
+      self.motion = motion
+      _opened = State(initialValue: motion != .open)
+    }
+
+    var body: some View {
+      KeyframeAnimator(
+        initialValue: motion == .open ? IslandShacklePose.closed : .open,
+        trigger: opened
+      ) { pose in
+        IslandLockSymbol(pose: pose)
+      } keyframes: { _ in
+        IslandShacklePose.movement(opening: opened)
       }
-      do { try await Task.sleep(for: .milliseconds(36)) } catch { return }
-      withAnimation(.spring(response: 0.29, dampingFraction: 0.77)) {
-        raised = motion == .open
-        seated = true
-      }
-      if motion == .preview {
-        do { try await Task.sleep(for: .seconds(3.20)) } catch { return }
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) { raised = true }
+      .accessibilityLabel(opened ? "已解锁" : "已锁定")
+      .task {
+        let delay = motion == .open ? IslandLockFade.glyphHandoff : 0.036
+        do {
+          try await Task.sleep(for: .seconds(delay))
+          opened = motion == .open
+          if motion == .preview {
+            try await Task.sleep(for: .seconds(3.20))
+            opened = true
+          }
+        } catch {}
       }
     }
   }

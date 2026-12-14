@@ -115,11 +115,17 @@ final class IslandLockPanel: NSPanel {
     ignoresMouseEvents = false
   }
 
-  func clear() {
+  /// Disable the entire input path without changing what's drawn. A gesture
+  /// already in progress must fail its permission check even after a relock.
+  func revokeInput() {
     ignoresMouseEvents = true
     role = nil
     feed = nil
     permitsInput = nil
+  }
+
+  func clear() {
+    revokeInput()
     orderOut(nil)
     contentView = nil
   }
@@ -143,6 +149,17 @@ enum IslandLockPlacement: String {
     permitsWidget(session: CGSessionCopyCurrentDictionary() as? [String: Any])
   }
 
+  /// Only the same logged-in user may see a retiring group. An unavailable
+  /// console or a switch to a different user always requires immediate teardown.
+  static func permitsExit(session: [String: Any]?) -> Bool {
+    guard let session, session[kCGSessionOnConsoleKey as String] as? Bool == true,
+      session[kCGSessionLoginDoneKey as String] as? Bool == true,
+      let user = session[kCGSessionUserIDKey as String] as? NSNumber,
+      user.uint32Value == getuid()
+    else { return false }
+    return true
+  }
+
   /// The distributed event is an update signal, not proof of a lock.
   /// Display only in the current user's active, locked console session.
   static func permitsWidget(session: [String: Any]?) -> Bool {
@@ -158,6 +175,31 @@ enum IslandLockPlacement: String {
   }
 }
 
+/// One opacity curve for the complete composition. The small input panels
+/// remain pixel-aligned with their card, including on fractional screen origins.
+struct IslandLockFade {
+  // Match the existing island's outgoing content duration. Keep the desktop
+  // glyph seated while the closed glyph still has significant opacity.
+  static let glyphHandoff: TimeInterval = 0.105
+  let duration: TimeInterval
+
+  init?(reduceMotion: Bool, reduceTransparency: Bool) {
+    guard !reduceTransparency else { return nil }
+    duration = reduceMotion ? Self.glyphHandoff : 0.18
+  }
+
+  @MainActor
+  func apply(to panels: [IslandLockPanel], completion: @escaping @MainActor () -> Void) {
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = duration
+      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      for panel in panels { panel.animator().alphaValue = 0 }
+    } completionHandler: {
+      completion()
+    }
+  }
+}
+
 @MainActor
 protocol IslandLockDisplaying: AnyObject {
   func show(_ summary: IslandLockSummary, options: IslandOptions, preview: Bool) -> Int
@@ -168,6 +210,7 @@ protocol IslandLockDisplaying: AnyObject {
   func updateNotice(_ notice: IslandNotice?)
   func movePreview(_ options: IslandOptions)
   func adaptBackdrop()
+  func fadeOut(preview: Bool, completion: @escaping @MainActor () -> Void)
   func hide()
 }
 
@@ -193,7 +236,7 @@ private final class IslandLockWindows: IslandLockDisplaying {
     let controls: [IslandLockPanel]
   }
 
-  var onRequest: ((IslandLockRequest) -> Void)?
+  var onRequest: IslandLockCommandHandler?
   var onSampleChange: (() -> Void)?
   var mayHandleInput: () -> Bool = { false }
   private var panels: [IslandLockPanel] = []
@@ -315,7 +358,9 @@ private final class IslandLockWindows: IslandLockDisplaying {
           feed = .demo(summary.playback ?? .demo(), volume: layout.controls?.volume == true)
           feed.onSampleChange = { [weak self] in self?.onSampleChange?() }
         } else {
-          feed = IslandLockTrackFeed(summary.playback) { [weak self] in self?.onRequest?($0) }
+          feed = IslandLockTrackFeed(summary.playback) { [weak self] in
+            await self?.onRequest?($0) ?? false
+          }
         }
         playback = feed
         let card = makePanel()
@@ -350,9 +395,44 @@ private final class IslandLockWindows: IslandLockDisplaying {
     return panels.filter { $0.role == nil && $0.isVisible }.count
   }
 
+  func fadeOut(preview: Bool, completion: @escaping @MainActor () -> Void) {
+    for panel in panels { panel.revokeInput() }
+    playback?.onSampleChange = nil
+    let workspace = NSWorkspace.shared
+    guard
+      let fade = IslandLockFade(
+        reduceMotion: workspace.accessibilityDisplayShouldReduceMotion,
+        reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency),
+      !panels.isEmpty, panels.allSatisfy({ $0.isLockWidget != preview }),
+      preview
+        || (placement == .grouped && widgetGroup?.membershipConfirmed == true
+          && IslandLockPlacement.permitsExit(
+            session: CGSessionCopyCurrentDictionary() as? [String: Any]))
+    else {
+      completion()
+      return
+    }
+    placement = .inactive
+    // Never order a window back in, move it to a desktop, or make a copy of
+    // its contents. An already occluded window must not reappear mid-fade.
+    var visible: [IslandLockPanel] = []
+    for panel in panels {
+      if panel.isVisible, panel.occlusionState.contains(.visible) {
+        visible.append(panel)
+      } else {
+        panel.clear()
+      }
+    }
+    guard !visible.isEmpty else {
+      completion()
+      return
+    }
+    fade.apply(to: visible, completion: completion)
+  }
+
   func hide() {
-    playback?.replace(nil)
     for panel in panels { panel.clear() }
+    playback?.replace(nil)
     for (_, backdrop) in backdrops { backdrop.stop() }
     backdrops.removeAll()
     widgetGroup?.finish()
@@ -368,6 +448,13 @@ private final class IslandLockWindows: IslandLockDisplaying {
 
 @MainActor
 final class IslandLockPresenter: NSObject {
+  // A loss of access must end an affected fade immediately. Retain only the
+  // field types, since desktop sources can also report unrelated denials.
+  private struct RetiringContent {
+    let fields: Set<IslandLockField>
+    let hasPlayback: Bool
+  }
+
   private let log = Logger(subsystem: "dev.keep3.Keep3", category: "LockDisplay")
   private let windows: any IslandLockDisplaying
   private let clock: any AppTimerScheduling
@@ -388,6 +475,7 @@ final class IslandLockPresenter: NSObject {
   private var displayAvailable = true
   private var pending: (any AppTimerCancellation)?
   private var generation: UInt64 = 0
+  private var retiring: RetiringContent?
   private var snapshot: IslandLockSummary?
   private(set) var isLocked = false
   private(set) var isPreviewing = false
@@ -397,7 +485,7 @@ final class IslandLockPresenter: NSObject {
   var onTransition: ((IslandLockCue) -> Void)?
   var onLockChanged: ((Bool) -> Void)?
   var onPresentationChanged: ((Bool) -> Void)?
-  var onControl: ((IslandLockRequest) -> Void)?
+  var onControl: IslandLockCommandHandler?
   var onStatus: ((String?) -> Void)?
   var options: () -> IslandOptions = { .init() }
   var canShowNearbyWeather: () -> Bool = { false }
@@ -417,8 +505,8 @@ final class IslandLockPresenter: NSObject {
     if let panels = self.windows as? IslandLockWindows {
       panels.mayHandleInput = { [weak self] in self?.permitsControls == true }
       panels.onRequest = { [weak self] request in
-        guard let self, self.accepts(request) else { return }
-        self.onControl?(request)
+        guard let self, self.accepts(request) else { return false }
+        return await self.onControl?(request) ?? false
       }
       panels.onSampleChange = { [weak self] in self?.schedulePreviewExpiry(after: 12) }
     }
@@ -487,7 +575,10 @@ final class IslandLockPresenter: NSObject {
   func setLocked(_ locked: Bool) {
     guard isLocked != locked else { return }
     isLocked = locked
-    cancelPresentation()
+    let fade =
+      !locked && confirmed && displayAvailable && !screenSaver
+      && options().lockWidgets && windows.placement == .grouped
+    cancelPresentation(fade: fade)
     clearPause()
     hold.end(reset: true)
     if locked {
@@ -505,8 +596,10 @@ final class IslandLockPresenter: NSObject {
       canRefreshTrack = false
       let shouldOpen = didPresent && displayAvailable && options().lockWidgets
       didPresent = false
-      onLockChanged?(false)
+      // Prime the desktop notice before restoring any sources. A source may
+      // synchronously render the resting island during onLockChanged.
       if shouldOpen, !isLocked { onTransition?(.unlock) }
+      if !isLocked { onLockChanged?(false) }
     }
   }
 
@@ -533,12 +626,15 @@ final class IslandLockPresenter: NSObject {
   }
 
   func refreshDisplays() {
+    finishFade()
+    if isPreviewing { cancelPresentation() }
     guard isLocked, displayAvailable else { return }
     cancelPresentation()
     scheduleSummary()
   }
 
   func updatePlayback(_ track: IslandLockTrack?) {
+    if track == nil, retiring?.hasPlayback == true { finishFade() }
     guard isLocked, displayAvailable, canRefreshTrack else { return }
     let current = options()
     var safe = track?.redacted(using: current)
@@ -589,11 +685,15 @@ final class IslandLockPresenter: NSObject {
       && snapshot?.items.contains(where: { $0.field == .weather }) == true
   }
 
-  func removeWeather() {
+  func removeWeather() { removeField(.weather) }
+  func removeCalendar() { removeField(.calendar) }
+
+  private func removeField(_ field: IslandLockField) {
+    if retiring?.fields.contains(field) == true { finishFade() }
     // Sleep can take the snapshot before the lock notification arrives.
     // Read-only screen saver panels are displayed without enabling controls.
-    guard snapshot?.items.contains(where: { $0.field == .weather }) == true else { return }
-    snapshot?.items.removeAll { $0.field == .weather }
+    guard snapshot?.items.contains(where: { $0.field == field }) == true else { return }
+    snapshot?.items.removeAll { $0.field == field }
     if isLocked && displayAvailable { windows.updateStatus(snapshot?.items ?? []) }
   }
 
@@ -641,7 +741,7 @@ final class IslandLockPresenter: NSObject {
       guard let self, self.previewTicket == ticket, self.isPreviewing, !self.isLocked else {
         return
       }
-      self.cancelPresentation()
+      self.cancelPresentation(fade: true)
     }
   }
 
@@ -746,16 +846,33 @@ final class IslandLockPresenter: NSObject {
     }
   }
 
-  private func cancelPresentation() {
-    if confirmed {
-      confirmed = false
-      onPresentationChanged?(false)
-    }
+  private func finishFade() {
+    guard retiring != nil else { return }
+    retiring = nil
+    windows.hide()
+  }
+
+  private func cancelPresentation(fade: Bool = false) {
+    let wasConfirmed = confirmed
+    confirmed = false
     notices.clear(notify: false)
     generation &+= 1
     pending?.cancel()
     pending = nil
-    windows.hide()
+    if fade {
+      retiring = RetiringContent(
+        fields: Set(snapshot?.items.compactMap(\.field) ?? []),
+        hasPlayback: snapshot?.playback != nil)
+      let ticket = generation
+      windows.fadeOut(preview: isPreviewing) { [weak self] in
+        guard let self, self.generation == ticket else { return }
+        self.finishFade()
+      }
+    } else {
+      retiring = nil
+      windows.hide()
+    }
+    if wasConfirmed { onPresentationChanged?(false) }
     if isPreviewing {
       isPreviewing = false
       onPreviewChanged?()

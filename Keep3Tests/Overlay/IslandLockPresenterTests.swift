@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import Keep3
@@ -34,6 +35,10 @@ final class IslandLockPresenterTests: XCTestCase {
     var count = 1
     var visibleCount = 1
     var placement: IslandLockPlacement = .grouped
+    var exits: [Bool] = []
+    var completions: [@MainActor () -> Void] = []
+    var deferCompletion = false
+    var hideCount = 0
     func show(_ summary: IslandLockSummary, options: IslandOptions, preview: Bool) -> Int {
       active = summary
       lastOptions = options
@@ -46,7 +51,13 @@ final class IslandLockPresenterTests: XCTestCase {
     func movePreview(_ options: IslandOptions) {
       offsets.append(CGPoint(x: options.lockPlayerX, y: options.lockPlayerY))
     }
+    func fadeOut(preview: Bool, completion: @escaping @MainActor () -> Void) {
+      exits.append(preview)
+      completions.append(completion)
+      if !deferCompletion { completion() }
+    }
     func hide() {
+      hideCount += 1
       active = nil
       notice = nil
     }
@@ -430,6 +441,300 @@ final class IslandLockPresenterTests: XCTestCase {
     session.clock.fire(1)
     XCTAssertFalse(p.isLocked)
     XCTAssertNil(session.windows.active)
+  }
+
+  func testUnlockRevokesCommandsAndPrimesGlyphBeforeDesktopCanRender() throws {
+    let s = Session()
+    let p = s.presenter
+    let controls = IslandLockControls.example()
+    let request = IslandLockRequest(token: controls.token, action: .toggle)
+    s.preferences.lockPlayer = true
+    s.preferences.lockControls = true
+    s.preferences.lockAwakeMinutes = 1
+    s.snapshot = .init(playback: .init(title: "Sample", controls: controls))
+    s.windows.deferCompletion = true
+    p.setLocked(true)
+    s.clock.fire(0)
+    XCTAssertTrue(p.accepts(request))
+    var events: [String] = []
+    p.onPresentationChanged = { [weak p] active in
+      XCTAssertFalse(active)
+      XCTAssertFalse(p?.accepts(request) == true)
+      events.append("stopped")
+    }
+    p.onTransition = { cue in
+      XCTAssertEqual(cue, .unlock)
+      events.append("unlock")
+    }
+    p.onLockChanged = { locked in
+      XCTAssertFalse(locked)
+      events.append("desktop")
+    }
+    p.setLocked(false)
+    p.setLocked(false)
+    XCTAssertEqual(events, ["stopped", "unlock", "desktop"])
+    XCTAssertEqual(s.console.releases, 1)
+    XCTAssertEqual(s.windows.exits, [false])
+    XCTAssertFalse(p.accepts(request))
+    p.updatePlayback(.init(title: "Too late"))
+    s.clock.fire(1)
+    XCTAssertEqual(s.windows.active?.playback?.title, "Sample")
+    let complete = try XCTUnwrap(s.windows.completions.first)
+    complete()
+    XCTAssertNil(s.windows.active)
+    let count = s.windows.hideCount
+    complete()
+    XCTAssertEqual(s.windows.hideCount, count)
+  }
+
+  func testInterruptedFadeCannotRemoveNewLockOrNewPreview() throws {
+    let s = Session()
+    let p = s.presenter
+    s.windows.deferCompletion = true
+    p.setLocked(true)
+    s.clock.fire(0)
+    p.setLocked(false)
+    let first = try XCTUnwrap(s.windows.completions.first)
+    s.snapshot = .init(playback: .init(title: "Second"))
+    p.setLocked(true)
+    XCTAssertNil(s.windows.active)
+    s.clock.fire(s.clock.calls.count - 1)
+    first()
+    XCTAssertEqual(s.windows.active, s.snapshot)
+    p.setLocked(false)
+    let second = try XCTUnwrap(s.windows.completions.last)
+    first()
+    XCTAssertEqual(s.windows.active, s.snapshot)
+    let sample = IslandLockSummary(playback: .demo())
+    p.preview(sample, options: s.preferences)
+    second()
+    XCTAssertTrue(p.isPreviewing)
+    XCTAssertEqual(s.windows.active, sample)
+    s.clock.fire(s.clock.calls.count - 1)
+    XCTAssertFalse(p.isPreviewing)
+    XCTAssertEqual(s.windows.exits, [false, false, true])
+    second()
+    XCTAssertEqual(s.windows.active, sample)
+    let preview = try XCTUnwrap(s.windows.completions.last)
+    p.preview(sample, options: s.preferences)
+    preview()
+    XCTAssertEqual(s.windows.active, sample)
+    p.refreshDisplays()
+    XCTAssertFalse(p.isPreviewing)
+    XCTAssertNil(s.windows.active)
+  }
+
+  func testPrivacyInterruptionsAndShutdownSynchronouslyFinishAnyFade() throws {
+    let interrupts: [(IslandLockPresenter) -> Void] = [
+      { $0.setDisplayAvailable(false) }, { $0.refreshDisplays() },
+      { $0.setScreenSaver(true) }, { $0.clearContent() }, { $0.removeWeather() },
+      { $0.removeCalendar() }, { $0.updatePlayback(nil) }, { $0.stop() },
+    ]
+    for interrupt in interrupts {
+      let s = Session()
+      let p = s.presenter
+      s.windows.deferCompletion = true
+      s.snapshot = .init(
+        items: [
+          .init(symbol: "calendar", text: "15:00", field: .calendar),
+          .init(symbol: "cloud", text: "18°", field: .weather),
+        ], playback: .init(title: "Sample"))
+      p.canShowNearbyWeather = { true }
+      p.setLocked(true)
+      s.clock.fire(0)
+      p.setLocked(false)
+      XCTAssertNotNil(s.windows.active)
+      let complete = try XCTUnwrap(s.windows.completions.first)
+      interrupt(p)
+      XCTAssertNil(s.windows.active)
+      let count = s.windows.hideCount
+      complete()
+      XCTAssertEqual(s.windows.hideCount, count)
+    }
+  }
+
+  func testUnrelatedAuthorizationReportsCannotCutShortAnExit() throws {
+    let s = Session()
+    s.windows.deferCompletion = true
+    s.presenter.setLocked(true)
+    s.clock.fire(0)
+    s.presenter.setLocked(false)
+    s.presenter.removeCalendar()
+    s.presenter.removeWeather()
+    s.presenter.updatePlayback(nil)
+    XCTAssertNotNil(s.windows.active)
+    let complete = try XCTUnwrap(s.windows.completions.first)
+    complete()
+    XCTAssertNil(s.windows.active)
+  }
+
+  func testFallbackAndDisabledPresentationsNeverWaitForAnimation() {
+    for placement in [IslandLockPlacement.standalone, .unconfirmed, .waiting, .grouped] {
+      let s = Session()
+      s.windows.placement = placement
+      s.windows.deferCompletion = true
+      s.presenter.setLocked(true)
+      s.clock.fire(0)
+      if placement == .grouped { s.preferences.lockWidgets = false }
+      s.presenter.setLocked(false)
+      XCTAssertTrue(s.windows.exits.isEmpty)
+      XCTAssertNil(s.windows.active)
+    }
+  }
+
+  func testOnlySameActiveConsoleCanFadeAConfirmedGroup() {
+    let console = kCGSessionOnConsoleKey as String
+    let login = kCGSessionLoginDoneKey as String
+    let user = kCGSessionUserIDKey as String
+    let current: [String: Any] = [console: true, login: true, user: NSNumber(value: getuid())]
+    XCTAssertTrue(IslandLockPlacement.permitsExit(session: current))
+    XCTAssertFalse(IslandLockPlacement.permitsExit(session: nil))
+    for key in current.keys {
+      var incomplete = current
+      incomplete[key] = nil
+      XCTAssertFalse(IslandLockPlacement.permitsExit(session: incomplete))
+      incomplete[key] = key == user ? NSNumber(value: getuid() &+ 1) : NSNumber(value: false)
+      XCTAssertFalse(IslandLockPlacement.permitsExit(session: incomplete))
+    }
+  }
+
+  func testRevokedControlCannotSubmitWhileItsPixelsAreFading() throws {
+    let panel = IslandLockPanel(
+      screenFrame: .init(x: 0, y: 0, width: 1440, height: 900), preview: true)
+    defer { panel.clear() }
+    let feed = IslandLockTrackFeed.demo()
+    let original = try XCTUnwrap(feed.track)
+    let token = try XCTUnwrap(original.controls?.token)
+    panel.prepareControl(.toggle, feed: feed, frame: .init(x: 0, y: 0, width: 44, height: 44)) {
+      true
+    }
+    panel.refreshInput()
+    let host = try XCTUnwrap(panel.contentView as? IslandLockControlHost)
+    XCTAssertTrue(host.permitted())
+    panel.revokeInput()
+    panel.refreshInput()
+    XCTAssertTrue(panel.ignoresMouseEvents)
+    XCTAssertFalse(host.permitted())
+    XCTAssertFalse(host.rootView.commit(token: token))
+    XCTAssertEqual(feed.track, original)
+    XCTAssertTrue(panel.contentView === host)
+    XCTAssertFalse(panel.isVisible)
+  }
+
+  func testDesktopUnlockStartsAtTheSettledGlyphWithoutRescaling() throws {
+    func pixels(_ motion: IslandLockGlyph.Motion) throws -> Data {
+      let renderer = ImageRenderer(content: IslandLockGlyph(motion).padding(2))
+      renderer.scale = 2
+      let image = try XCTUnwrap(renderer.cgImage)
+      return try XCTUnwrap(image.dataProvider?.data) as Data
+    }
+    let settled = try pixels(.settled)
+    XCTAssertEqual(try pixels(.open), settled)
+    XCTAssertNotEqual(try pixels(.close), settled)
+  }
+
+  func testShackleLiftsBeforeTurning45DegreesAndClosesInReverse() throws {
+    let opening = KeyframeTimeline(initialValue: IslandShacklePose.closed) {
+      IslandShacklePose.movement(opening: true)
+    }
+    let closing = KeyframeTimeline(initialValue: IslandShacklePose.open) {
+      IslandShacklePose.movement(opening: false)
+    }
+    XCTAssertEqual(opening.duration, 0.28, accuracy: 0.0001)
+    XCTAssertEqual(closing.duration, opening.duration, accuracy: 0.0001)
+    XCTAssertEqual(opening.value(time: 0), .closed)
+    XCTAssertEqual(opening.value(time: opening.duration), .open)
+    XCTAssertEqual(closing.value(time: 0), .open)
+    XCTAssertEqual(closing.value(time: closing.duration), .closed)
+    let peak = opening.value(time: IslandShacklePose.popTime)
+    let beforeTurn = opening.value(time: IslandShacklePose.liftTime)
+    XCTAssertGreaterThan(peak.lift - beforeTurn.lift, 0.7)
+    XCTAssertLessThan(peak.lift, 4.9)
+    XCTAssertEqual(peak.yaw, 0)
+    XCTAssertEqual(beforeTurn.lift, 4, accuracy: 0.01)
+    XCTAssertGreaterThan(opening.value(time: 0.03).lift, 2)
+    XCTAssertEqual(opening.value(time: 0.12).yaw, 0)
+    XCTAssertEqual(closing.value(time: 0.16).yaw, 0)
+    XCTAssertEqual(IslandShacklePose.open.yaw, 45)
+    XCTAssertLessThan(
+      IslandLockFade.glyphHandoff + opening.duration, IslandNotice.unlocked.duration(using: .init())
+    )
+    var lastYaw = 0.0
+    for frame in 0...280 {
+      let time = Double(frame) / 1000
+      let pose = opening.value(time: time)
+      XCTAssertGreaterThanOrEqual(pose.yaw + 0.001, lastYaw)
+      lastYaw = pose.yaw
+      for value in [pose, closing.value(time: time)] {
+        let symbol = IslandLockSymbol(pose: value)
+        XCTAssertEqual(symbol.point(6, 6.7).x, 6, accuracy: 0.0001)
+        XCTAssertEqual(symbol.point(6, 15).x, 6, accuracy: 0.0001)
+        XCTAssertGreaterThan(symbol.point(6, 15).y, 9.3)
+        XCTAssertEqual(symbol.point(14, 10).x, symbol.point(14, 6.7).x, accuracy: 0.0001)
+        // Leave at least one point of visible space below the free end.
+        if value.yaw > 0.001 {
+          XCTAssertEqual(value.lift, 4, accuracy: 0.001)
+          XCTAssertLessThan(symbol.point(14, 10).y + 1.85 / 2, 9.3 - 1)
+        }
+      }
+    }
+    let unlocked = IslandLockSymbol(pose: .open)
+    XCTAssertLessThan(unlocked.point(14, 10).x, 11)
+    XCTAssertGreaterThan(unlocked.point(14, 10).x, 10)
+  }
+
+  func testShackleLeavesTheCaseFixedAndReducedMotionUsesFinalPose() throws {
+    func raster(_ view: some View) throws -> (all: Data, lower: Data) {
+      let renderer = ImageRenderer(content: view.frame(width: 32, height: 28))
+      renderer.scale = 2
+      let image = try XCTUnwrap(renderer.cgImage)
+      let bytes = try XCTUnwrap(image.dataProvider?.data) as Data
+      XCTAssertEqual(image.width, 64)
+      XCTAssertEqual(image.height, 56)
+      return (bytes, Data(bytes.suffix(image.bytesPerRow * 25)))
+    }
+    let shut = try raster(IslandLockSymbol(pose: .closed))
+    let lifted = try raster(IslandLockSymbol(pose: .init(lift: 4, yaw: 0)))
+    let turned = try raster(IslandLockSymbol(pose: .open))
+    XCTAssertNotEqual(shut.all, lifted.all)
+    XCTAssertNotEqual(lifted.all, turned.all)
+    XCTAssertEqual(shut.lower, lifted.lower)
+    XCTAssertEqual(shut.lower, turned.lower)
+    XCTAssertEqual(
+      try raster(IslandLockGlyph(.open).symbol(reduceMotion: true)).all,
+      turned.all)
+    XCTAssertEqual(
+      try raster(IslandLockGlyph(.close).symbol(reduceMotion: true)).all,
+      shut.all)
+  }
+
+  func testNativeFadePreservesPanelFramesAndNeverOrdersHiddenWindowsIn() async throws {
+    let fade = try XCTUnwrap(IslandLockFade(reduceMotion: false, reduceTransparency: false))
+    XCTAssertEqual(fade.duration, 0.18)
+    XCTAssertLessThan(IslandLockFade.glyphHandoff, fade.duration)
+    let reduced = try XCTUnwrap(IslandLockFade(reduceMotion: true, reduceTransparency: false))
+    XCTAssertEqual(reduced.duration, 0.105)
+    XCTAssertNil(IslandLockFade(reduceMotion: false, reduceTransparency: true))
+    XCTAssertNil(IslandLockFade(reduceMotion: true, reduceTransparency: true))
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let panels = (0..<3).map { _ in IslandLockPanel(screenFrame: screen, preview: true) }
+    defer { for panel in panels { panel.clear() } }
+    let frames = panels.map(\.frame)
+    var finished = 0
+    var previous: CGFloat = 1
+    fade.apply(to: panels) { finished += 1 }
+    for _ in 0..<100 where finished == 0 {
+      try await Task.sleep(for: .milliseconds(10))
+      let opacity = panels[0].alphaValue
+      XCTAssertLessThanOrEqual(opacity, previous)
+      for panel in panels.dropFirst() {
+        XCTAssertEqual(panel.alphaValue, opacity, accuracy: 0.01)
+      }
+      previous = opacity
+    }
+    XCTAssertEqual(finished, 1)
+    XCTAssertEqual(panels.map(\.frame), frames)
+    XCTAssertTrue(panels.allSatisfy { !$0.isVisible && $0.alphaValue == 0 })
   }
 
   func testSleepCanPrecedeOrFollowLockAndOnlyAnActiveDisplayCanResume() {

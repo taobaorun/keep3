@@ -499,7 +499,7 @@ final class MediaSurfacePresentationTests: XCTestCase {
     XCTAssertEqual(metrics.horizontalInset, 22, accuracy: 0.001)
     XCTAssertEqual(metrics.progressTrackLeadingEdge, 58, accuracy: 0.001)
     XCTAssertEqual(metrics.progressTrackHeight, 4, accuracy: 0.001)
-    XCTAssertEqual(metrics.progressHitTargetHeight, 14, accuracy: 0.001)
+    XCTAssertEqual(metrics.progressHitTargetHeight, 26, accuracy: 0.001)
     XCTAssertEqual(metrics.controlsHorizontalInset, 18, accuracy: 0.001)
     XCTAssertEqual(metrics.transportSpacing, 61.6, accuracy: 0.001)
     XCTAssertEqual(metrics.bottomInset, 22, accuracy: 0.001)

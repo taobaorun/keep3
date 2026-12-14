@@ -2,7 +2,44 @@
 
 All notable user-facing changes to Keep3 are recorded here.
 
-## [1.3.0] - Unreleased
+## [1.3.3] - Unreleased
+
+### Added
+
+- A silver Bose QuietComfort 35 II model and hardware-based identification
+  for renamed headphones. Preview a connected headset with its actual
+  battery reading directly from Devices & Battery.
+
+### Fixed
+
+- Single-battery headphones now show the reported overall charge. Unused ear
+  and case slots no longer replace it with zero or trigger a false warning.
+- Rotating device previews use a single Core Animation texture and avoid
+  refreshing the settings window for every frame.
+
+## [1.3.2] - Local build
+
+### Fixed
+
+- The shackle now springs up, settles slightly and turns 45° around its
+  vertical hinge. The case stays in place during locking and unlocking.
+
+## [1.3.1] - Local build
+
+### Fixed
+
+- Scrub directly in the expanded player, split view and lock screen. The
+  position follows the pointer immediately and holds the latest release
+  until playback catches up, the player rejects it, or the wait expires.
+- Fade visible lock widgets together on unlock, with input disabled before
+  the handoff. Screen changes, revoked access and relocking clear them at once.
+
+### Changed
+
+- Update individual waveform bars using Core Animation. Long media labels
+  now animate between their endpoints without rebuilding text every frame.
+
+## [1.3.0] - Local build
 
 ### Added
 

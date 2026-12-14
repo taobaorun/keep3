@@ -13,15 +13,19 @@ struct IslandLockRequest: Equatable, Sendable {
   let action: IslandLockAction
 }
 
+typealias IslandLockCommandHandler = @MainActor (IslandLockRequest) async -> Bool
+
 struct IslandLockControls: Equatable, Sendable {
   let token: UUID
+  /// Display continuity only. This value is never accepted for commands.
+  let progressID: UUID
   var previous: Bool
   var next: Bool
   var seek: Bool
   var volume: Double?
 
   static func example(volume: Double? = 0.58) -> Self {
-    .init(token: UUID(), previous: true, next: true, seek: true, volume: volume)
+    .init(token: UUID(), progressID: UUID(), previous: true, next: true, seek: true, volume: volume)
   }
 
   func permits(_ action: IslandLockAction) -> Bool {
@@ -79,17 +83,21 @@ final class IslandLockTransport {
       volume = nil
     }
     let currentDevice = volume == nil ? nil : output?.device
-    let unchanged =
+    let sameTrack =
       snapshot?.subscriptionEpoch == next.subscriptionEpoch
       && snapshot?.session.sessionID == next.session.sessionID
       && snapshot?.session.sourceBundleIdentifier == next.session.sourceBundleIdentifier
       && snapshot?.capabilityRevision == next.capabilityRevision
       && snapshot?.contentRevision == next.contentRevision
-      && snapshot?.playbackState == next.playbackState
+      && snapshot?.session.title == next.session.title
       && snapshot?.session.capabilities == next.session.capabilities
       && snapshot?.session.duration == next.session.duration && currentDevice == device
+    let unchanged =
+      sameTrack && snapshot?.playbackState == next.playbackState
+      && snapshot?.session.playbackRate == next.session.playbackRate
     let permissions = IslandLockControls(
       token: unchanged ? (controls?.token ?? UUID()) : UUID(),
+      progressID: sameTrack ? (controls?.progressID ?? UUID()) : UUID(),
       previous: next.session.capabilities.contains(.previous),
       next: next.session.capabilities.contains(.next),
       seek: next.session.capabilities.contains(.seek) && track.position(at: .now) != nil,
@@ -107,7 +115,7 @@ final class IslandLockTransport {
   func perform(
     _ request: IslandLockRequest, confirmed: Bool, from source: IslandLockMediaSource?,
     epoch: UInt64?, options: IslandOptions, policy: MediaSourcePolicy, output: IslandOutputReading?,
-    setVolume: (Double) -> Void
+    revalidate: () -> Bool = { true }, setVolume: (Double) -> Void
   ) async -> Bool {
     guard confirmed, !Task.isCancelled, options.lockAllowsControls, let source,
       source.epoch == epoch,
@@ -129,7 +137,12 @@ final class IslandLockTransport {
       setVolume(level)
       return true
     }
-    return await coordinator.perform(action)
+    return await coordinator.perform(
+      action,
+      revalidate: {
+        self.controls?.token == request.token && self.controls?.permits(request.action) == true
+          && revalidate()
+      })
   }
 }
 
@@ -137,12 +150,14 @@ final class IslandLockTransport {
 @MainActor
 final class IslandLockTrackFeed: ObservableObject {
   @Published private(set) var track: IslandLockTrack?
-  private let send: ((IslandLockRequest) -> Void)?
+  let scrubber: MediaScrubState
+  private let send: IslandLockCommandHandler?
   private var sampleIndex = 0
   private var sample = false
   var onSampleChange: (() -> Void)?
 
-  init(_ track: IslandLockTrack?, send: ((IslandLockRequest) -> Void)? = nil) {
+  init(_ track: IslandLockTrack?, send: IslandLockCommandHandler? = nil) {
+    scrubber = MediaScrubState(track.flatMap(MediaProgressSample.init))
     self.track = track
     self.send = send
   }
@@ -158,7 +173,9 @@ final class IslandLockTrackFeed: ObservableObject {
   }
 
   func replace(_ next: IslandLockTrack?) {
-    if track != next { track = next }
+    guard track != next else { return }
+    scrubber.receive(next.flatMap(MediaProgressSample.init), local: sample)
+    track = next
   }
 
   @discardableResult
@@ -168,7 +185,22 @@ final class IslandLockTrackFeed: ObservableObject {
     else { return false }
     guard sample else {
       guard let send else { return false }
-      send(request)
+      let dispatch: MediaScrubState.SendAction = { [weak self] in
+        guard let latest = self?.track?.controls, latest.token == request.token,
+          latest.permits(request.action)
+        else { return false }
+        return await send(request)
+      }
+      if case .seek(let fraction) = request.action {
+        guard let sample = MediaProgressSample(next) else { return false }
+        return scrubber.seek(
+          to: sample.identity.duration * fraction, for: sample.identity, at: now, send: dispatch)
+      }
+      if case .volume = request.action {
+        Task { await dispatch() }
+      } else {
+        scrubber.afterSeeks { Task { await dispatch() } }
+      }
       return true
     }
     switch request.action {
@@ -190,7 +222,7 @@ final class IslandLockTrackFeed: ObservableObject {
     case .volume(let value):
       next.controls?.volume = value
     }
-    track = next
+    replace(next)
     onSampleChange?()
     return true
   }

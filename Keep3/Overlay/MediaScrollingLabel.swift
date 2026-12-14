@@ -2,8 +2,8 @@ import SwiftUI
 
 struct MediaLabelScrollPlan: Equatable {
   let distance: CGFloat
-  private let pause: TimeInterval = 1.4
-  private var travel: TimeInterval { max(1.2, Double(distance) / 26) }
+  fileprivate let pause: TimeInterval = 1.4
+  fileprivate var travel: TimeInterval { max(1.2, Double(distance) / 26) }
 
   init(textWidth: CGFloat, availableWidth: CGFloat, enabled: Bool, reduceMotion: Bool) {
     guard enabled, !reduceMotion, textWidth.isFinite, availableWidth.isFinite,
@@ -61,6 +61,7 @@ struct MediaScrollingLabel: View {
               line.fixedSize()
             }
             .id(text)
+            .id(plan.distance)
           }
         }
         .clipped()
@@ -78,26 +79,41 @@ struct MediaScrollingLabel: View {
     let width: CGFloat
     let rtl: Bool
     @ViewBuilder let content: () -> Content
-    @State private var start = Date.now
+    @State private var atEnd = false
+    @State private var leftEdge = 1.0
+    @State private var rightEdge = 0.0
 
     var body: some View {
-      TimelineView(.animation(minimumInterval: 1.0 / 30)) { clock in
-        let delta = plan.offset(at: clock.date.timeIntervalSince(start))
-        content()
-          .offset(x: rtl ? delta : -delta)
-          .frame(width: width, alignment: .leading)
-          .mask {
-            LinearGradient(
-              stops: [
-                .init(color: .white.opacity(1 - min(Double(delta) / 7, 1)), location: 0),
-                .init(color: .white, location: 0.06),
-                .init(color: .white, location: 0.94),
-                .init(
-                  color: .white.opacity(1 - min(Double(plan.distance - delta) / 7, 1)), location: 1),
-              ],
-              startPoint: .leading, endPoint: .trailing)
-          }
-      }
+      content()
+        .offset(x: atEnd ? (rtl ? plan.distance : -plan.distance) : 0)
+        .frame(width: width, alignment: .leading)
+        .mask {
+          LinearGradient(
+            stops: [
+              .init(color: .white.opacity(leftEdge), location: 0),
+              .init(color: .white, location: 0.06),
+              .init(color: .white, location: 0.94),
+              .init(color: .white.opacity(rightEdge), location: 1),
+            ],
+            startPoint: .leading, endPoint: .trailing)
+        }
+        .task {
+          let edge = min(plan.travel / 2, plan.travel * 7 / plan.distance)
+          do {
+            while !Task.isCancelled {
+              try await Task.sleep(for: .seconds(plan.pause))
+              withAnimation(.linear(duration: plan.travel)) { atEnd.toggle() }
+              withAnimation(.linear(duration: edge)) {
+                if atEnd { leftEdge = 0 } else { rightEdge = 0 }
+              }
+              try await Task.sleep(for: .seconds(plan.travel - edge))
+              withAnimation(.linear(duration: edge)) {
+                if atEnd { rightEdge = 1 } else { leftEdge = 1 }
+              }
+              try await Task.sleep(for: .seconds(edge))
+            }
+          } catch {}
+        }
     }
   }
 }

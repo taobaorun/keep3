@@ -77,7 +77,7 @@ private struct IslandTestSheet: View {
         Text("Keep3").font(.system(size: 33, weight: .bold, design: .rounded))
         Text("屏幕顶部").font(.title2.weight(.semibold))
         Spacer()
-        Text("1.3.0").font(.body.monospacedDigit()).foregroundStyle(.secondary)
+        Text("1.3.1").font(.body.monospacedDigit()).foregroundStyle(.secondary)
       }
       row {
         sample("正在播放", height: 100) {

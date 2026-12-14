@@ -64,6 +64,13 @@ enum TopSurfacePanelContent: Equatable {
   case pair(MediaSurfacePayload, CalendarSurfacePayload)
   case notice(IslandNotice)
 
+  fileprivate var progressSample: MediaProgressSample? {
+    switch self {
+    case .media(let media), .pair(let media, _): MediaProgressSample(media)
+    default: nil
+    }
+  }
+
   var isNotice: Bool {
     if case .notice = self { return true }
     return false
@@ -188,6 +195,7 @@ struct TopSurfaceActions {
   var onOpenKeep3: () -> Void = {}
   var onHideTitle: () -> Void = {}
   var onMediaAction: (MediaSurfaceAction) -> Void = { _ in }
+  var onProgressCommand: MediaProgressHandler?
 
   var onCycle: () -> Void = {}
   var onTopEdge: () -> Void = {}
@@ -200,6 +208,33 @@ struct TopSurfaceActions {
   var onChangeVolume: (Double) -> Void = { _ in }
   var onInteractionScreenChanged: () -> Void = {}
   var onInteractionScreenLost: () -> Void = {}
+
+  /// Jump buttons can fall back to absolute seeks. Share the slider's draft,
+  /// confirmation deadline and ordering for all seeks originating in this panel.
+  func routingSeeks(for content: TopSurfacePanelContent, through scrubber: MediaScrubState)
+    -> Self
+  {
+    guard let identity = content.progressSample?.identity, let onProgressCommand else {
+      return self
+    }
+    var routed = self
+    routed.onMediaAction = { [weak scrubber, onMediaAction] action in
+      switch action {
+      case .seek(let seconds):
+        scrubber?.seek(to: seconds, for: identity) { await onProgressCommand(identity, action, {}) }
+      case .openPlayer, .copySource, .hideSource:
+        onMediaAction(action)
+      default:
+        scrubber?.afterSeeks { [weak scrubber] in
+          guard let scrubber, scrubber.sample?.identity == identity else { return }
+          if !scrubber.sendFollowingSkip(action, for: identity, send: onProgressCommand) {
+            onMediaAction(action)
+          }
+        }
+      }
+    }
+    return routed
+  }
 
   func navigate(_ direction: TopSurfaceBrowseDirection, in content: TopSurfacePanelContent) {
     switch content {
@@ -278,6 +313,7 @@ private final class TopSurfacePanelPresentation: ObservableObject {
   private var transition: Task<Void, Never>?
   private var transitionID: UInt64 = 0
   let snapshots = IslandSnapshotStore()
+  let scrubber: MediaScrubState
 
   func prepareTransition(expanding: Bool, animated: Bool) {
     transition?.cancel()
@@ -295,12 +331,14 @@ private final class TopSurfacePanelPresentation: ObservableObject {
   }
 
   func stop() {
+    scrubber.receive(nil)
     transition?.cancel()
     transition = nil
     snapshots.clear()
   }
 
   init(layout: SurfaceLayout, content: TopSurfacePanelContent, actions: TopSurfaceActions) {
+    scrubber = MediaScrubState(content.progressSample)
     state = TopSurfacePanelState(layout: layout, content: content, frameAnimationKind: .none)
     self.actions = actions
   }
@@ -331,6 +369,7 @@ private final class TopSurfacePanelPresentation: ObservableObject {
         animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
           && !keyboard.isActive && animation != .none)
     }
+    scrubber.receive(content.progressSample)
     state = next
   }
 }
@@ -737,7 +776,8 @@ private struct TopSurfaceRootView: View {
 
   @ViewBuilder private func content(for state: TopSurfacePanelState) -> some View {
     let size = state.layout.surfaceFrameInPanel.size
-    let actions = presentation.actions
+    let actions = presentation.actions.routingSeeks(
+      for: state.content, through: presentation.scrubber)
     switch state.content {
     case .focus(let content):
       TopSurfaceView(
@@ -760,7 +800,8 @@ private struct TopSurfaceRootView: View {
     case .pair(let media, let calendar):
       IslandPairView(
         media: media, calendar: calendar,
-        style: state.presentationStyle, size: size, actions: actions)
+        style: state.presentationStyle, size: size, actions: actions,
+        scrubber: presentation.scrubber)
     case .media(let media):
       MediaSurfaceView(
         payload: media,
@@ -778,7 +819,7 @@ private struct TopSurfaceRootView: View {
         onRequestKeyboardNavigation: actions.onRequestKeyboardNavigation,
         onSurfaceNavigation: actions.onSurfaceNavigation,
         onLeftHover: actions.onLeftHover, onSelectExpanded: actions.onSelectExpanded,
-        onChangeVolume: actions.onChangeVolume
+        onChangeVolume: actions.onChangeVolume, scrubber: presentation.scrubber
       )
     case .calendar(let calendar):
       CalendarSurfaceView(
