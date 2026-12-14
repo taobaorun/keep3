@@ -51,13 +51,13 @@ final class IslandLockInteractionTests: XCTestCase {
       sessionID: String = "example.player:13", bundle: String = "example.player",
       state: MediaPlaybackState = .playing, revision: UInt64 = 1, capabilities: UInt64 = 3,
       commands: [String] = ["playPause", "previous", "next", "seek"],
-      duration: Double? = 200
+      duration: Double? = 200, rate: Double = 1
     ) throws -> MediaSessionSnapshot {
       let session = try XCTUnwrap(
         MediaSession.normalize(
           .init(
             sessionID: sessionID, sourceBundleIdentifier: bundle, title: "Sample", artist: "Artist",
-            duration: duration, progress: 50, capabilities: commands)))
+            duration: duration, progress: 50, capabilities: commands, playbackRate: rate)))
       return .init(
         session: session, playbackState: state, subscriptionEpoch: 5,
         capabilityRevision: capabilities, contentRevision: revision)
@@ -74,6 +74,100 @@ final class IslandLockInteractionTests: XCTestCase {
         options: options, policy: policy, output: output
       ) { [weak self] in self?.levels.append($0) }
     }
+  }
+
+  func testQueuedLockActionChecksBothCurrentPermissionAndControlTokenAgain() async throws {
+    for revokePermission in [true, false] {
+      let player = try Player()
+      let sender = SuspendedCommandSender()
+      player.transport = IslandLockTransport(sender: sender)
+      let token = try XCTUnwrap(player.receive(player.snapshot())?.controls?.token)
+      let first = Task { await player.send(.seek(0.75), token: token) }
+      await sender.waitUntilSent()
+      let started = expectation(description: "lock button")
+      let second = Task {
+        started.fulfill()
+        return await player.transport.perform(
+          .init(token: token, action: .toggle), confirmed: true, from: player.source,
+          epoch: player.epoch, options: player.options, policy: player.policy,
+          output: player.output, revalidate: { player.confirmed },
+          setVolume: { _ in XCTFail("Unexpected volume change") })
+      }
+      await fulfillment(of: [started], timeout: 2)
+      if revokePermission {
+        player.confirmed = false
+      } else {
+        player.output = nil
+        XCTAssertNotEqual(try player.receive(player.snapshot())?.controls?.token, token)
+      }
+      await sender.complete(with: .accepted)
+      _ = await first.value
+      let accepted = await second.value
+      let sent = await sender.recorded
+      XCTAssertFalse(accepted)
+      XCTAssertEqual(sent, [.seek(to: 150)])
+    }
+  }
+
+  func testLockFeedWaitsForLastReleaseBeforePauseAndDropsBothOnReplacement() async throws {
+    for replace in [false, true] {
+      let player = try Player()
+      let second = expectation(description: "second lock release")
+      let paused = expectation(description: "lock pause")
+      second.isInverted = replace
+      paused.isInverted = replace
+      let sender = SuspendedCommandSender(holding: 2) { count in
+        if count == 2 { second.fulfill() }
+        if count == 3 { paused.fulfill() }
+      }
+      player.transport = IslandLockTransport(sender: sender)
+      let track = try XCTUnwrap(player.receive(player.snapshot()))
+      let token = try XCTUnwrap(track.controls?.token)
+      let feed = IslandLockTrackFeed(track) { request in
+        await player.send(request.action, token: request.token)
+      }
+      XCTAssertTrue(feed.submit(.init(token: token, action: .seek(0.25))))
+      await sender.waitUntilSent()
+      XCTAssertTrue(feed.submit(.init(token: token, action: .seek(0.75))))
+      XCTAssertTrue(feed.submit(.init(token: token, action: .toggle)))
+      await Task.yield()
+      if replace { feed.replace(try player.receive(player.snapshot(revision: 2))) }
+      await sender.complete(with: .rejected)
+      await fulfillment(of: [second], timeout: replace ? 0.08 : 2)
+      let pair = await sender.recorded
+      XCTAssertEqual(pair, replace ? [.seek(to: 50)] : [.seek(to: 50), .seek(to: 150)])
+      await sender.complete(with: .accepted)
+      await fulfillment(of: [paused], timeout: replace ? 0.08 : 2)
+      let commands = await sender.recorded
+      XCTAssertEqual(
+        commands, replace ? [.seek(to: 50)] : [.seek(to: 50), .seek(to: 150), .togglePlayPause])
+    }
+  }
+
+  func testPausePreservesOnlyTheAcceptedLockPositionWithANewInputToken() async throws {
+    let player = try Player()
+    let first = try XCTUnwrap(player.receive(player.snapshot()))
+    let original = try XCTUnwrap(first.controls?.token)
+    let feed = IslandLockTrackFeed(first) { request in
+      await player.send(request.action, token: request.token)
+    }
+    let accepted = expectation(description: "seek dispatched")
+    XCTAssertTrue(feed.submit(.init(token: original, action: .seek(0.75))))
+    feed.scrubber.afterSeeks { accepted.fulfill() }
+    await fulfillment(of: [accepted], timeout: 2)
+    let paused = try XCTUnwrap(player.receive(player.snapshot(state: .paused)))
+    feed.replace(paused)
+    XCTAssertNotEqual(paused.controls?.token, original)
+    XCTAssertFalse(feed.submit(.init(token: original, action: .seek(0.4))))
+    let position = try XCTUnwrap(feed.scrubber.sample)
+    XCTAssertEqual(feed.scrubber.position(for: position, at: .now), 150, accuracy: 1)
+
+    // The same title, duration and player are not enough after a track change.
+    feed.replace(try player.receive(player.snapshot(state: .paused, revision: 2)))
+    let replacement = try XCTUnwrap(feed.scrubber.sample)
+    XCTAssertEqual(feed.scrubber.position(for: replacement, at: .now), 50)
+    let commands = await player.sender.sent
+    XCTAssertEqual(commands.map(\.action), [.seek(to: 150)])
   }
 
   func testOnlyBoundedPlaybackAndIndependentOutputUseCurrentApprovedTarget() async throws {
@@ -187,6 +281,20 @@ final class IslandLockInteractionTests: XCTestCase {
     XCTAssertTrue(player.levels.isEmpty)
   }
 
+  func testPlaybackRateChangesInvalidateGesturesWithoutChangingTheTrack() async throws {
+    let player = try Player()
+    let first = try XCTUnwrap(player.receive(player.snapshot())?.controls)
+    let faster = try XCTUnwrap(player.receive(player.snapshot(rate: 2))?.controls)
+    XCTAssertNotEqual(first.token, faster.token)
+    let stale = await player.send(.seek(0.75), token: first.token)
+    XCTAssertFalse(stale)
+    let fresh = await player.send(.seek(0.25), token: faster.token)
+    XCTAssertTrue(fresh)
+    let calls = await player.sender.sent
+    XCTAssertEqual(calls.map(\.action), [.seek(to: 50)])
+    XCTAssertTrue(calls.allSatisfy { $0.target.requiresClient })
+  }
+
   func testSimulatedTransportIsLocalAndDoesNotEncodeRealCommands() throws {
     let start = Date(timeIntervalSince1970: 1_911_000_000)
     let feed = IslandLockTrackFeed.demo(.demo(at: start))
@@ -210,7 +318,7 @@ final class IslandLockInteractionTests: XCTestCase {
     XCTAssertEqual(changes, 5)
   }
 
-  func testControlHostHasExactNativeBoundsAndDispatchesOnlyItsRole() throws {
+  func testControlHostHasExactNativeBoundsAndDispatchesOnlyItsRole() async throws {
     let layout = IslandLockControlLayout(size: CGSize(width: 376, height: 222), volume: true)
     let desktop = CGRect(x: 0, y: 0, width: 1440, height: 900)
     let card = CGRect(origin: CGPoint(x: 467, y: 312), size: layout.size)
@@ -218,7 +326,12 @@ final class IslandLockInteractionTests: XCTestCase {
     let controls = IslandLockControls.example()
     sample.controls = controls
     var requests: [IslandLockRequest] = []
-    let feed = IslandLockTrackFeed(sample) { requests.append($0) }
+    var sent: XCTestExpectation?
+    let feed = IslandLockTrackFeed(sample) {
+      requests.append($0)
+      sent?.fulfill()
+      return true
+    }
     for role in layout.roles {
       // Never order a window or send a system input event from a unit test.
       let panel = IslandLockPanel(screenFrame: desktop, preview: true)
@@ -240,7 +353,10 @@ final class IslandLockInteractionTests: XCTestCase {
       XCTAssertNotNil(host.hitTest(middle), role.rawValue)
       XCTAssertNil(host.hitTest(CGPoint(x: -1, y: middle.y)))
       XCTAssertNil(host.hitTest(CGPoint(x: host.bounds.maxX + 1, y: middle.y)))
+      let delivered = expectation(description: role.rawValue)
+      sent = delivered
       XCTAssertTrue(host.rootView.commit(token: controls.token, value: 0.4))
+      await fulfillment(of: [delivered], timeout: 2)
       XCTAssertFalse(host.rootView.commit(token: UUID(), value: 0.4))
       allowed = false
       XCTAssertNil(host.hitTest(middle))

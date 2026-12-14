@@ -769,6 +769,37 @@ final class Keep3UITests: XCTestCase {
     XCTAssertTrue(compact.waitForExistence(timeout: 3))
   }
 
+  func testSlowPlayerSeekStaysOnTargetInSingleAndDualPanels() throws {
+    for duo in [false, true] {
+      try launchIsolatedApp(
+        mediaFixture: true, expandedSurface: true, calendarFixture: duo,
+        calendarEnabled: duo, existingTitles: ["Synthetic seek"])
+      defer { cleanUpIsolatedApp() }
+      let slider = app.sliders["media.progress"]
+      XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
+      let toggle = app.descendants(matching: .any)["media.action.playPause"]
+      toggle.click()
+      let paused = expectation(for: NSPredicate(format: "label == %@", "播放"), evaluatedWith: toggle)
+      wait(for: [paused], timeout: 4)
+      XCTAssertGreaterThanOrEqual(slider.frame.height, 20)
+      let before = valueDescription(of: slider)
+      let start = slider.coordinate(withNormalizedOffset: .init(dx: 0.35, dy: 0.5))
+      let end = slider.coordinate(withNormalizedOffset: .init(dx: 0.72, dy: 0.55))
+      start.click(forDuration: 0.14, thenDragTo: end)
+      let released = valueDescription(of: slider)
+      XCTAssertNotEqual(before, released)
+      // The synthetic player delays its acknowledgement and emits a stale sample.
+      // A prediction without a real command would also fail after its deadline.
+      let invalid = expectation(
+        for: NSPredicate(format: "value == %@", before), evaluatedWith: slider)
+      invalid.isInverted = true
+      wait(for: [invalid], timeout: 3)
+      XCTAssertNotEqual(valueDescription(of: slider), before)
+      slider.coordinate(withNormalizedOffset: .init(dx: 0.27, dy: 0.44)).click()
+      XCTAssertNotEqual(valueDescription(of: slider), released)
+    }
+  }
+
   func testIslandDuoMaintainsTransportAndSwitchesToCalendar() throws {
     try launchIsolatedApp(
       mediaFixture: true, expandedSurface: true, calendarFixture: true,

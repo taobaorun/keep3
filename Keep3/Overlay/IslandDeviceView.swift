@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// Only the currently visible device and a possible outgoing crossfade are
@@ -20,8 +21,7 @@ enum IslandDeviceFrames {
       count - 1, Int(seconds.truncatingRemainder(dividingBy: duration) * Double(count) / duration))
   }
 
-  static func frame(_ kind: IslandDeviceKind, index: Int) -> CGImage? {
-    guard (0..<count).contains(index) else { return nil }
+  static func atlas(_ kind: IslandDeviceKind) -> CGImage? {
     let key = kind.asset as NSString
     let image: NSImage
     if let existing = cache.object(forKey: key) {
@@ -34,6 +34,11 @@ enum IslandDeviceFrames {
     guard let grid = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
       grid.width == grid.height, grid.width % columns == 0
     else { return nil }
+    return grid
+  }
+
+  static func frame(_ kind: IslandDeviceKind, index: Int) -> CGImage? {
+    guard (0..<count).contains(index), let grid = atlas(kind) else { return nil }
     let edge = grid.width / columns
     return grid.cropping(
       to: CGRect(x: index % columns * edge, y: index / columns * edge, width: edge, height: edge))
@@ -45,27 +50,137 @@ struct IslandDeviceView: View {
   let finish: IslandHeadphoneFinish
   var animate = true
   @Environment(\.accessibilityReduceMotion) private var reduced
-  @State private var start = Date.now
   @State private var visible = false
 
   var body: some View {
-    TimelineView(.animation(minimumInterval: 1 / 30, paused: reduced || !animate || !visible)) {
-      tick in
-      let elapsed = animate && !reduced ? tick.date.timeIntervalSince(start) : 0
-      if let image = IslandDeviceFrames.frame(kind, index: IslandDeviceFrames.index(elapsed)) {
+    ZStack {
+      if visible, animate, !reduced, let grid = IslandDeviceFrames.atlas(kind) {
+        DeviceTurntable(kind: kind, finish: finish, grid: grid)
+      } else if let image = IslandDeviceFrames.frame(kind, index: 0) {
         Image(decorative: image, scale: 2).resizable().interpolation(.high).scaledToFit()
           .colorMultiply(kind == .band ? finish.tint : .white)
       } else {
         Image(systemName: kind.systemSymbol).resizable().scaledToFit().foregroundStyle(.white)
       }
     }
-    .onAppear {
-      start = .now
-      visible = true
-    }
+    .onAppear { visible = true }
     .onDisappear { visible = false }
     .allowsHitTesting(false)
     .accessibilityHidden(true)
+  }
+}
+
+private struct DeviceTurntable: NSViewRepresentable {
+  let kind: IslandDeviceKind
+  let finish: IslandHeadphoneFinish
+  let grid: CGImage
+
+  func makeNSView(context: Context) -> IslandDeviceTurntableView {
+    IslandDeviceTurntableView(frame: .zero)
+  }
+
+  func updateNSView(_ view: IslandDeviceTurntableView, context: Context) {
+    view.configure(kind: kind, finish: finish, grid: grid)
+  }
+
+  static func dismantleNSView(_ view: IslandDeviceTurntableView, coordinator: ()) {
+    view.stop()
+  }
+}
+
+/// Move the sampling rectangle on a single texture. Playback never needs to
+/// re-layout the settings form or decode another image on each display tick.
+@MainActor
+final class IslandDeviceTurntableView: NSView {
+  private let sprite = CALayer()
+  private var model: IslandDeviceKind?
+  private var finish: IslandHeadphoneFinish?
+  private static let key = "turntable"
+  private static let cells: [NSValue] = {
+    let n = IslandDeviceFrames.columns
+    let step = 1 / CGFloat(n)
+    // Layers in this unflipped AppKit view count from the bottom, while the
+    // atlas and the static CGImage crop count rows from the top.
+    return (0..<IslandDeviceFrames.count).map { index in
+      NSValue(
+        rect: CGRect(
+          x: CGFloat(index % n) * step, y: CGFloat(n - 1 - index / n) * step,
+          width: step, height: step))
+    }
+  }()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    setAccessibilityElement(false)
+    sprite.contentsRect = Self.cells[0].rectValue
+    layer?.addSublayer(sprite)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { nil }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let side = min(bounds.width, bounds.height)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    sprite.frame = CGRect(
+      x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+    CATransaction.commit()
+  }
+
+  func configure(kind: IslandDeviceKind, finish: IslandHeadphoneFinish, grid: CGImage) {
+    let tint = kind == .band ? finish : .automatic
+    guard kind != model || self.finish != tint else { return }
+    model = kind
+    self.finish = tint
+    let image: CGImage
+    if tint == .automatic || tint == .silver {
+      image = grid
+    } else {
+      let renderer = ImageRenderer(
+        content: Image(decorative: grid, scale: 1).colorMultiply(tint.tint))
+      image = renderer.cgImage ?? grid
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    sprite.contents = image
+    CATransaction.commit()
+    resume()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { stop() } else { resume() }
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    stop()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    resume()
+  }
+
+  func stop() {
+    sprite.removeAnimation(forKey: Self.key)
+  }
+
+  private func resume() {
+    guard window != nil, !isHiddenOrHasHiddenAncestor, sprite.contents != nil,
+      sprite.animation(forKey: Self.key) == nil
+    else { return }
+    let spin = CAKeyframeAnimation(keyPath: "contentsRect")
+    spin.values = Self.cells
+    spin.calculationMode = .discrete
+    spin.duration = IslandDeviceFrames.duration
+    spin.repeatCount = .infinity
+    sprite.add(spin, forKey: Self.key)
   }
 }
 
@@ -77,6 +192,7 @@ struct IslandDeviceNotice: View {
 
   private var name: String { notice.deviceName ?? "" }
   private var reading: IslandHeadset? { render.device?.name == name ? render.device : nil }
+  private var displayName: String { reading?.displayName ?? name }
   private var kind: IslandDeviceKind { reading?.kind ?? render.outputKind ?? .detect(name) }
   private var finish: IslandHeadphoneFinish {
     render.preferences.headphoneFinish == .automatic
@@ -133,7 +249,7 @@ struct IslandDeviceNotice: View {
     .foregroundStyle(.white)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(
-      ([label, name] + charges.map { "\($0.0) \($0.1)%" }).joined(separator: "，"))
+      ([label, displayName] + charges.map { "\($0.0) \($0.1)%" }).joined(separator: "，"))
   }
 
   private var status: some View {
@@ -141,7 +257,7 @@ struct IslandDeviceNotice: View {
       .lineLimit(1).minimumScaleFactor(0.8)
   }
   private var title: some View {
-    Text(verbatim: name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+    Text(verbatim: displayName).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
       .truncationMode(.middle).minimumScaleFactor(0.84)
   }
   private var levels: some View {

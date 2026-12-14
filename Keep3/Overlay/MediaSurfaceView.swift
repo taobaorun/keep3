@@ -204,11 +204,14 @@ struct MediaSurfacePresentation: Equatable, Sendable {
     return 15
   }
 
-  func jump(forward: Bool, at date: Date) -> MediaSurfaceAction? {
+  func jump(forward: Bool, at date: Date, from displayed: TimeInterval? = nil)
+    -> MediaSurfaceAction?
+  {
     guard areControlsEnabled, let seconds = interval(forward: forward) else { return nil }
     if forward && nativeForwardInterval != nil { return .skipForward(by: seconds) }
     if !forward && nativeBackwardInterval != nil { return .skipBackward(by: seconds) }
-    guard let progress = resolvedProgress(at: date), let duration else { return nil }
+    guard let progress = displayed ?? resolvedProgress(at: date), progress.isFinite, let duration
+    else { return nil }
     return .seek(to: min(duration, max(0, progress + (forward ? seconds : -seconds))))
   }
 
@@ -288,7 +291,7 @@ struct MediaExpandedLayoutMetrics: Equatable {
   let elapsedLabelWidth: CGFloat = 27
   let remainingLabelWidth: CGFloat = 32
   let progressTrackHeight: CGFloat = 4
-  let progressHitTargetHeight: CGFloat = 14
+  let progressHitTargetHeight: CGFloat = 26
   let controlsHorizontalInset: CGFloat = 18
   let bottomInset: CGFloat = 22
 
@@ -344,6 +347,7 @@ struct MediaSurfaceView: View {
   var onLeftHover: (Bool) -> Void = { _ in }
   var onSelectExpanded: (ExpandedSurfaceChoice) -> Void = { _ in }
   var onChangeVolume: (Double) -> Void = { _ in }
+  var scrubber: MediaScrubState?
   @Environment(\.islandOptions) private var render
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -915,29 +919,12 @@ struct MediaSurfaceView: View {
       .frame(height: 50)
       .padding(.horizontal, contentInset)
 
-      if presentation.progressFraction != nil {
-        TimelineView(
-          .animation(
-            minimumInterval: 1,
-            paused: !presentation.isPlaying
-          )
-        ) { context in
-          if let progress = presentation.resolvedProgressFraction(
-            at: context.date
-          ) {
-            progressView(
-              progress,
-              elapsedLabel:
-                presentation.resolvedElapsedLabel(at: context.date)
-                ?? "",
-              remainingLabel:
-                presentation.resolvedRemainingLabel(at: context.date)
-                ?? "",
-              metrics: metrics
-            )
-          }
-        }
-        .padding(.top, 10)
+      if let sample = MediaProgressSample(payload) {
+        MediaProgressRow(
+          sample: sample, scrubber: scrubber ?? MediaScrubState(sample),
+          metrics: metrics, onAction: onAction
+        )
+        .padding(.top, 4)
         .padding(.horizontal, contentInset)
       }
 
@@ -948,7 +935,7 @@ struct MediaSurfaceView: View {
             .controls, size: CGSize(width: surfaceSize.width, height: 32),
             revision: payload.contentRevision, signature: controlsSignature
           )
-          .padding(.top, 12)
+          .padding(.top, presentation.progressFraction == nil ? 12 : 6)
       }
       if render.preferences.showOutputSlider, let output = render.outputLevel {
         HStack(spacing: 8) {
@@ -997,79 +984,6 @@ struct MediaSurfaceView: View {
         artworkView(artwork: artwork, size: 50, cornerRadius: 12)
       }
     }
-  }
-
-  private func progressView(
-    _ progress: Double,
-    elapsedLabel: String,
-    remainingLabel: String,
-    metrics: MediaExpandedLayoutMetrics
-  ) -> some View {
-    HStack(spacing: metrics.progressSpacing) {
-      Text(elapsedLabel)
-        .fixedSize()
-        .frame(
-          minWidth: metrics.elapsedLabelWidth,
-          alignment: .trailing
-        )
-      GeometryReader { proxy in
-        ZStack(alignment: .leading) {
-          Capsule().fill(.white.opacity(0.18))
-          Capsule()
-            .fill(.white.opacity(0.54))
-            .frame(width: proxy.size.width * progress)
-        }
-        .frame(height: metrics.progressTrackHeight)
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .gesture(
-          DragGesture(minimumDistance: 0)
-            .onEnded { value in
-              seek(
-                toFraction: value.location.x / max(proxy.size.width, 1)
-              )
-            }
-        )
-      }
-      .id(presentation.artworkTransitionIdentity.contentRevision)
-      .frame(height: metrics.progressHitTargetHeight)
-      Text(remainingLabel)
-        .fixedSize()
-        .frame(
-          minWidth: metrics.remainingLabelWidth,
-          alignment: .leading
-        )
-    }
-    .frame(height: metrics.progressHitTargetHeight)
-    .font(.caption2.monospacedDigit())
-    .foregroundStyle(.white.opacity(0.48))
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("播放进度")
-    .accessibilityValue(
-      "\(elapsedLabel)，剩余 \(remainingLabel.dropFirst())"
-    )
-    .accessibilityAdjustableAction { direction in
-      let delta: Double = direction == .increment ? 10 : -10
-      guard let progress = presentation.resolvedProgress(at: Date()),
-        let duration = presentation.duration,
-        presentation.canSeek,
-        presentation.areControlsEnabled
-      else {
-        return
-      }
-      onAction(.seek(to: min(max(progress + delta, 0), duration)))
-    }
-  }
-
-  private func seek(toFraction rawFraction: CGFloat) {
-    guard let duration = presentation.duration,
-      presentation.canSeek,
-      presentation.areControlsEnabled
-    else {
-      return
-    }
-    let fraction = min(max(Double(rawFraction), 0), 1)
-    onAction(.seek(to: duration * fraction))
   }
 
   private var controlsSignature: Int {
@@ -1143,7 +1057,7 @@ struct MediaSurfaceView: View {
         actionSlot(player.primaryActions.contains(.previous) ? .previous : nil)
       }
       if player.hasTimeJumps {
-        MediaJumpControl(player: player, forward: false, onAction: onAction)
+        MediaJumpControl(player: player, forward: false, onAction: onAction, scrubber: scrubber)
           .frame(maxWidth: .infinity)
       }
       actionSlot(
@@ -1151,7 +1065,7 @@ struct MediaSurfaceView: View {
           ? .togglePlayPause : nil
       )
       if player.hasTimeJumps {
-        MediaJumpControl(player: player, forward: true, onAction: onAction)
+        MediaJumpControl(player: player, forward: true, onAction: onAction, scrubber: scrubber)
           .frame(maxWidth: .infinity)
       }
       if fullRow || !player.hasTimeJumps {
@@ -1554,6 +1468,14 @@ struct MediaJumpControl: View {
   let forward: Bool
   let onAction: (MediaSurfaceAction) -> Void
   var size: CGFloat = 19
+  var scrubber: MediaScrubState?
+
+  func action(at date: Date) -> MediaSurfaceAction? {
+    let position = scrubber.flatMap { state in
+      state.sample.map { state.position(for: $0, at: date) }
+    }
+    return player.jump(forward: forward, at: date, from: position)
+  }
 
   var body: some View {
     if let seconds = player.interval(forward: forward) {
@@ -1561,7 +1483,7 @@ struct MediaJumpControl: View {
       let hasNumber = [5.0, 10, 15, 30, 45, 60, 90].contains(seconds)
       let icon = (forward ? "goforward" : "gobackward") + (hasNumber ? ".\(Int(seconds))" : "")
       Button {
-        if let action = player.jump(forward: forward, at: .now) { onAction(action) }
+        if let action = action(at: .now) { onAction(action) }
       } label: {
         Image(systemName: icon)
           .font(.system(size: size, weight: .medium))

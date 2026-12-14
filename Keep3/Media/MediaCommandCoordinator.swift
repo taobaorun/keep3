@@ -32,6 +32,13 @@ final class MediaCommandCoordinator {
     var hasBeenAccepted = false
     var candidateSnapshot: MediaSessionSnapshot?
 
+    // The scrubber serializes its own releases. Disabling it while waiting
+    // for a transport reply would swallow the user's next drag.
+    var disablesControls: Bool {
+      if case .seek = action { return false }
+      return true
+    }
+
     var requiresTrackConfirmation: Bool {
       action == .previous || action == .next
     }
@@ -47,6 +54,7 @@ final class MediaCommandCoordinator {
   private var pending: PendingCommand?
   private var timeout: (any AppTimerCancellation)?
   private var lastCompletedToken: UUID?
+  private var afterSeek: CheckedContinuation<Bool, Never>?
 
   init(
     sender: any MediaCommandSending,
@@ -82,24 +90,35 @@ final class MediaCommandCoordinator {
       return
     }
 
-    if let currentSnapshot,
-      currentSnapshot.subscriptionEpoch != snapshot.subscriptionEpoch
-        || currentSnapshot.session.sessionID != snapshot.session.sessionID
-        || currentSnapshot.capabilityRevision != snapshot.capabilityRevision
-    {
-      clearPending()
-    }
+    if invalidatesPending(snapshot) { clearPending() }
     currentSnapshot = snapshot
     self.isMediaActive = true
   }
 
   @discardableResult
-  func perform(_ action: MediaSurfaceAction) async -> Bool {
-    guard isMediaActive, pending == nil, let snapshot = currentSnapshot,
-      supports(action, in: snapshot.session)
-    else {
-      return false
+  func perform(
+    _ action: MediaSurfaceAction, willSend: @MainActor () -> Void = {},
+    revalidate: () -> Bool = { true }
+  ) async -> Bool {
+    guard isMediaActive, let original = currentSnapshot, supports(action, in: original.session)
+    else { return false }
+
+    // A seek may still be pending when another panel or a transport button
+    // sends an action. Keep only the most recent follow-up.
+    // An ordinary reply (even a rejection) releases it. Losing the track,
+    // control permission or active session must discard it instead.
+    if case .seek = pending?.action {
+      let released = await withCheckedContinuation { next in
+        afterSeek?.resume(returning: false)
+        afterSeek = next
+      }
+      guard released, let latest = currentSnapshot,
+        sameSeekTarget(original, latest), revalidate()
+      else { return false }
     }
+    guard !Task.isCancelled, isMediaActive, pending == nil, let snapshot = currentSnapshot,
+      supports(action, in: snapshot.session)
+    else { return false }
 
     let command = PendingCommand(
       token: UUID(),
@@ -111,8 +130,9 @@ final class MediaCommandCoordinator {
     )
     lastCompletedToken = nil
     pending = command
-    onPendingActionChange(action)
+    if command.disablesControls { onPendingActionChange(action) }
 
+    willSend()
     let result = await sender.send(
       action,
       to: MediaCommandTarget(
@@ -121,6 +141,11 @@ final class MediaCommandCoordinator {
     )
     guard pending?.token == command.token else {
       return lastCompletedToken == command.token
+    }
+
+    if case .seek = action {
+      clearPending(releaseFollowUp: true)
+      return result != .rejected
     }
 
     switch result {
@@ -165,15 +190,7 @@ final class MediaCommandCoordinator {
       snapshot.capabilityRevision == pending.capabilityRevision,
       snapshot.contentRevision > pending.contentRevisionBeforeDispatch
     else {
-      if let currentSnapshot,
-        snapshot.subscriptionEpoch != currentSnapshot.subscriptionEpoch
-          || snapshot.session.sessionID
-            != currentSnapshot.session.sessionID
-          || snapshot.capabilityRevision
-            != currentSnapshot.capabilityRevision
-      {
-        clearPending()
-      }
+      if invalidatesPending(snapshot) { clearPending() }
       return
     }
 
@@ -182,6 +199,22 @@ final class MediaCommandCoordinator {
       return
     }
     complete(pending, confirmedSnapshot: snapshot)
+  }
+
+  private func invalidatesPending(_ snapshot: MediaSessionSnapshot) -> Bool {
+    guard let pending, let currentSnapshot else { return false }
+    if case .seek = pending.action { return !sameSeekTarget(currentSnapshot, snapshot) }
+    return snapshot.subscriptionEpoch != pending.subscriptionEpoch
+      || snapshot.session.sessionID != pending.sessionID
+      || snapshot.capabilityRevision != pending.capabilityRevision
+  }
+
+  private func sameSeekTarget(_ a: MediaSessionSnapshot, _ b: MediaSessionSnapshot) -> Bool {
+    a.subscriptionEpoch == b.subscriptionEpoch && a.session.sessionID == b.session.sessionID
+      && a.capabilityRevision == b.capabilityRevision && a.contentRevision == b.contentRevision
+      && a.session.sourceBundleIdentifier == b.session.sourceBundleIdentifier
+      && a.session.duration == b.session.duration && a.playbackState == b.playbackState
+      && a.session.playbackRate == b.session.playbackRate && b.session.capabilities.contains(.seek)
   }
 
   func cancel() {
@@ -280,11 +313,13 @@ final class MediaCommandCoordinator {
     }
   }
 
-  private func clearPending() {
-    let hadPending = pending != nil
+  private func clearPending(releaseFollowUp: Bool = false) {
+    let hadPending = pending?.disablesControls == true
     timeout?.cancel()
     timeout = nil
     pending = nil
+    afterSeek?.resume(returning: releaseFollowUp)
+    afterSeek = nil
     if hadPending {
       onPendingActionChange(nil)
     }

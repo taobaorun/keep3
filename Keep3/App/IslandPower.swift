@@ -92,7 +92,13 @@ struct IslandHeadset: Equatable, Sendable {
   var right: Int?
   var caseCharge: Int?
   var productID: UInt32?
-  var kind: IslandDeviceKind { .detect(name, productID: productID) }
+  var vendorID: UInt32?
+  var kind: IslandDeviceKind { .detect(name, productID: productID, vendorID: vendorID) }
+
+  var displayName: String {
+    guard kind == .qc35ii, IslandDeviceKind.detect(name) != .qc35ii else { return name }
+    return name + " · " + IslandDeviceKind.qc35ii.example
+  }
 
   var displayLevels: [(String, Int)] {
     var result: [(String, Int)] = []
@@ -108,20 +114,33 @@ struct IslandHeadset: Equatable, Sendable {
       guard let n = values[key], (0...100).contains(n) else { return nil }
       return n
     }
-    let left = valid("batteryPercentLeft")
-    let right = valid("batteryPercentRight")
-    let single = valid("batteryPercentSingle") ?? valid("batteryPercent")
-    let lowest = [left, right].compactMap { $0 }.min() ?? single
+    // Single-battery headsets can expose every ear/case accessor and return
+    // zero for each unused slot. A missing capability flag needs the same
+    // fallback when only the overall level carries meaningful data.
+    let split = values["isMultiBatteryDevice"] != 0
+    let left = split ? valid("batteryPercentLeft") : nil
+    let right = split ? valid("batteryPercentRight") : nil
+    let box = split ? valid("batteryPercentCase") : nil
+    let hasEarLevels = (left ?? 0) > 0 || (right ?? 0) > 0
+    let overall = ["batteryPercentSingle", "batteryPercent", "batteryPercentCombined"]
+      .compactMap(valid).first { $0 > 0 }
+    // A zero alongside a reporting ear is valid. Only the listening
+    // batteries (or the overall reading) drive low-power notifications.
+    let charge = hasEarLevels ? [left, right].compactMap { $0 }.min() : overall
+    let vendor = values["vendorID"].flatMap(UInt32.init(exactly:))
+    let product =
+      productID ?? (vendor == nil ? nil : values["productID"].flatMap(UInt32.init(exactly:)))
     return Self(
-      name: String(name.prefix(60)), charge: lowest, left: left, right: right,
-      caseCharge: valid("batteryPercentCase"), productID: productID)
+      name: String(name.prefix(60)), charge: charge,
+      left: hasEarLevels ? left : nil, right: hasEarLevels ? right : nil,
+      caseCharge: hasEarLevels || (box ?? 0) > 0 ? box : nil, productID: product, vendorID: vendor)
   }
 
   static func example(_ kind: IslandDeviceKind) -> Self {
     switch kind {
     case .stem, .air, .bud, .seal, .sport:
       return .init(name: kind.example, charge: 78, left: 86, right: 78, caseCharge: 59)
-    case .band, .cushion: return .init(name: kind.example, charge: 82)
+    case .band, .qc35ii, .cushion: return .init(name: kind.example, charge: 82)
     default: return .init(name: kind.example, charge: nil)
     }
   }
@@ -136,17 +155,14 @@ struct IslandHeadset: Equatable, Sendable {
       var values: [String: Int] = [:]
       for key in [
         "batteryPercentLeft", "batteryPercentRight", "batteryPercentSingle", "batteryPercentCase",
-        "batteryPercent", "productID", "vendorID",
+        "batteryPercent", "batteryPercentCombined", "isMultiBatteryDevice", "productID", "vendorID",
       ] {
         guard device.responds(to: NSSelectorFromString(key)),
           let number = device.value(forKey: key) as? NSNumber
         else { continue }
         values[key] = number.intValue
       }
-      let knownVendor = values["vendorID"].map { [0x004C, 0x05AC].contains($0) } ?? false
-      return reading(
-        name: name, values: values,
-        productID: knownVendor ? values["productID"].flatMap(UInt32.init(exactly:)) : nil)
+      return reading(name: name, values: values)
     }
   }
 

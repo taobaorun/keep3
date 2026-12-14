@@ -75,7 +75,7 @@ struct IslandDeviceSettings: View {
         }
       }
       if model.options.deviceStyle == .turntable {
-        Picker("头戴式耳机配色", selection: $model.options.headphoneFinish) {
+        Picker("AirPods Max 配色", selection: $model.options.headphoneFinish) {
           ForEach(IslandHeadphoneFinish.allCases) { finish in
             Text(finish.title).tag(finish)
           }
@@ -99,7 +99,8 @@ struct IslandDeviceSettings: View {
         }
         ForEach(Array(model.connectedDevices.enumerated()), id: \.offset) { _, device in
           HStack {
-            Label(device.name, systemImage: device.kind.systemSymbol).lineLimit(1)
+            Label(device.displayName, systemImage: device.kind.systemSymbol).lineLimit(1)
+              .truncationMode(.middle)
             Spacer()
             if device.displayLevels.isEmpty {
               Text("未报告电量").foregroundStyle(.secondary)
@@ -108,6 +109,10 @@ struct IslandDeviceSettings: View {
                 Text("\(part) \(level)%").monospacedDigit()
               }
             }
+            Button("在顶部显示") { model.onPreview?(.connected(device.name)) }
+              .help("显示这台设备当前上报的电量")
+              .accessibilityLabel("在顶部显示" + device.displayName)
+              .accessibilityIdentifier("devices.showConnected")
           }.font(.callout)
         }
       }

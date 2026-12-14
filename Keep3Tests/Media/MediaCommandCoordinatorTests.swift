@@ -151,9 +151,61 @@ final class MediaCommandCoordinatorTests: XCTestCase {
     XCTAssertEqual(actions, [.next])
   }
 
+  func testSeekKeepsTheSliderEnabledAndCannotBlockAReplacementTrack() async throws {
+    let sender = SuspendedCommandSender()
+    var changes: [MediaSurfaceAction?] = []
+    let coordinator = MediaCommandCoordinator(
+      sender: sender, onPendingActionChange: { changes.append($0) })
+    let first = snapshot(revision: 1, canSeek: true)
+    let second = snapshot(revision: 2, canSeek: true)
+    coordinator.updateContext(snapshot: first, isMediaActive: true)
+    let dispatch = Task { await coordinator.perform(.seek(to: 44)) }
+    await sender.waitUntilSent()
+    XCTAssertEqual(coordinator.pendingAction, .seek(to: 44))
+    coordinator.receive(first)
+    XCTAssertEqual(coordinator.pendingAction, .seek(to: 44))
+    coordinator.receive(second)
+    XCTAssertNil(coordinator.pendingAction)
+    await sender.complete(with: .accepted)
+    let result = await dispatch.value
+    XCTAssertFalse(result)
+    XCTAssertTrue(changes.isEmpty)
+  }
+
+  func testSeekOrdersTheNextButtonAfterItsReplyButDoesNotRetargetItToAnotherTrack() async {
+    for action in [MediaSurfaceAction.togglePlayPause, .next] {
+      for changeTrack in [false, true] {
+        let sender = SuspendedCommandSender()
+        let coordinator = MediaCommandCoordinator(sender: sender)
+        coordinator.updateContext(
+          snapshot: snapshot(revision: 1, canSeek: true), isMediaActive: true)
+        let first = Task { await coordinator.perform(.seek(to: 40)) }
+        await sender.waitUntilSent()
+        let started = expectation(description: "button press")
+        let followUp = Task {
+          started.fulfill()
+          return await coordinator.perform(action)
+        }
+        await fulfillment(of: [started], timeout: 2)
+        let before = await sender.recorded
+        XCTAssertEqual(before, [.seek(to: 40)])
+        if changeTrack { coordinator.receive(snapshot(revision: 2, canSeek: true)) }
+        await sender.complete(with: .accepted)
+        let initial = await first.value
+        let accepted = await followUp.value
+        let sent = await sender.recorded
+        XCTAssertEqual(initial, !changeTrack)
+        XCTAssertEqual(accepted, !changeTrack)
+        XCTAssertEqual(sent, changeTrack ? [.seek(to: 40)] : [.seek(to: 40), action])
+        coordinator.cancel()
+      }
+    }
+  }
+
   private func snapshot(
     sessionID: String = "session-1",
-    revision: UInt64
+    revision: UInt64,
+    canSeek: Bool = false
   ) -> MediaSessionSnapshot {
     .init(
       session: MediaSession.normalize(
@@ -164,7 +216,7 @@ final class MediaCommandCoordinatorTests: XCTestCase {
           artist: "Artist",
           duration: 180,
           progress: 20,
-          capabilities: ["previous", "playPause", "next"]
+          capabilities: ["previous", "playPause", "next"] + (canSeek ? ["seek"] : [])
         )
       )!,
       playbackState: .playing,
@@ -196,16 +248,26 @@ private actor CommandSender: MediaCommandSending {
   }
 }
 
-private actor SuspendedCommandSender: MediaCommandSending {
+/// Hold the requested number of replies to exercise command ordering.
+actor SuspendedCommandSender: MediaCommandSending {
   private var resultContinuation: CheckedContinuation<MediaCommandDispatchResult, Never>?
   private var sentContinuation: CheckedContinuation<Void, Never>?
-  private var hasSent = false
+  private(set) var recorded: [MediaSurfaceAction] = []
+  private let holding: Int
+  private let onSend: @Sendable (Int) -> Void
+
+  init(holding: Int = 1, onSend: @escaping @Sendable (Int) -> Void = { _ in }) {
+    self.holding = holding
+    self.onSend = onSend
+  }
 
   func send(
-    _: MediaSurfaceAction,
+    _ action: MediaSurfaceAction,
     to _: MediaCommandTarget
   ) async -> MediaCommandDispatchResult {
-    hasSent = true
+    recorded.append(action)
+    onSend(recorded.count)
+    guard recorded.count <= holding else { return .accepted }
     sentContinuation?.resume()
     sentContinuation = nil
     return await withCheckedContinuation { continuation in
@@ -214,7 +276,7 @@ private actor SuspendedCommandSender: MediaCommandSending {
   }
 
   func waitUntilSent() async {
-    guard !hasSent else {
+    guard recorded.isEmpty else {
       return
     }
     await withCheckedContinuation { continuation in

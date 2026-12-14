@@ -17,7 +17,7 @@ out = Path(args[0]).absolute()
 proof = "--proof" in args
 kinds = [a for a in args[1:] if not a.startswith("--")]
 if not kinds:
-    kinds = ["Stem", "Bud", "Air", "Seal", "Sport", "Band", "Cushion", "Pod", "Mini", "Stereo", "Monitor", "Laptop"]
+    kinds = ["Stem", "Bud", "Air", "Seal", "Sport", "Band", "Cushion", "QC35II", "Pod", "Mini", "Stereo", "Monitor", "Laptop"]
 frames = 144
 pi = math.pi
 v = Vector
@@ -203,6 +203,186 @@ def headset(style):
         oval((0,-.905,-.15),(.115,.027,.03),graphite,p)
     scene.camera.data.ortho_scale=4.55
 
+def quietcomfort():
+    """Silver over-ear headphones. Cup coordinates run outwards along X."""
+    import bmesh
+
+    satin = mat("Satin aluminium", (.54, .55, .57), .34, .62, .08)
+    shell = mat("Pearl silver", (.56, .57, .59), .38, .46, .08)
+    rim = mat("Polished edge", (.66, .68, .71), .22, .88, .15)
+    trim = mat("Recess", (.035, .038, .049), .41, .45, .04)
+    leather = mat("Dove grey leather", (.47, .465, .45), .54, .01, .04)
+    suede = mat("Inner headband", (.24, .235, .23), .87, 0, 0)
+    ink = mat("Smoked foil", (.15, .155, .17), .36, .58, .02)
+    knit = mat("Acoustic lining", (.039, .042, .051), .81, 0, 0)
+    stitch = mat("Piping", (.285, .28, .28), .61, 0, .03)
+
+    def loft(name, rings, material, parent, closed=False):
+        n, m = len(rings[0]), len(rings)
+        faces = []
+        for j in range(m if closed else m - 1):
+            for i in range(n):
+                a, b = j * n, ((j + 1) % m) * n
+                h = (i + 1) % n
+                faces.append((a+i, a+h, b+h, b+i))
+        if not closed:
+            faces.extend([tuple(reversed(range(n))), tuple(range((m-1)*n, m*n))])
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([point for ring in rings for point in ring], [], faces)
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+        bm.to_mesh(mesh)
+        bm.free()
+        for poly in mesh.polygons:
+            poly.use_smooth = len(poly.vertices) == 4
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        return finish(obj, material, parent)
+
+    def soft(x, e=.43):
+        return math.copysign(abs(x)**e, x)
+
+    section = [2*pi*i/32 for i in range(32)]
+
+    def band(name, start, end, thick, wide, offset, material):
+        count = max(3, int(abs(end-start)*.9))
+        rings = []
+        for j in range(count+1):
+            a = math.radians(start + (end-start)*j/count)
+            edge = min(1, j/3, (count-j)/3)
+            ring = []
+            for t in section:
+                r = offset + thick * soft(math.cos(t)) * (.82+.18*edge)
+                x = (1.464+r) * math.sin(a)
+                y = .145 - .14*math.cos(a) + wide * soft(math.sin(t))
+                z = .34 + (1.48+r) * math.cos(a)
+                ring.append((x, y, z))
+            rings.append(ring)
+        loft(name, rings, material, root)
+
+    band("Padded crown", -55, 55, .112, .292, .0, leather)
+    band("Suede strip", -54.8, 54.8, .079, .262, -.115, suede)
+    for edge in (-1, 1):
+        tube([((1.464-.068)*math.sin(t), .145-.14*math.cos(t)+edge*.282,
+               .34+(1.48-.068)*math.cos(t)) for t in
+              [math.radians(deg) for deg in range(-54,55,9)]], .007, stitch)
+        for title, start, end, radius, width, material in [
+            ("Band stop", 54.9, 55.7, .114, .29, trim),
+            ("End cap", 55.5, 61.6, .114, .29, satin),
+            ("Slider shadow", 61.5, 62.4, .093, .275, trim),
+            ("Telescoping guide", 62, 70, .078, .239, rim),
+            ("Adjuster", 68, 88, .099, .263, shell),
+            ("Pivot seam", 87.9, 88.7, .091, .252, trim),
+            ("Hinge", 88.6, 96, .097, .258, satin)]:
+            band(title, edge*start, edge*end, radius, width, 0, material)
+
+    for side in (-1, 1):
+        p = empty("Left earpiece" if side < 0 else "Right earpiece", root, (1.197*side, 0, -.855))
+        p.rotation_euler = (math.radians(-8), math.radians(side*12), math.radians(-side*6))
+
+        def pos(x, y, z):
+            return (side*x, y, z)
+
+        def oval_shell(name, profile, material):
+            rings = []
+            for x, width, height in profile:
+                rings.append([pos(x, width*math.sin(t)*(1+.038*math.cos(t)), height*math.cos(t))
+                              for t in (2*pi*i/96 for i in range(96))])
+            loft(name, rings, material, p)
+
+        oval_shell("Driver housing", [
+            (-.184,.60,.78), (-.16,.67,.87), (-.13,.697,.916), (-.07,.716,.937),
+            (.15,.716,.937), (.216,.71,.93), (.25,.696,.913), (.27,.678,.896)], shell)
+        oval_shell("Pad retainer", [(-.188,.685,.899), (-.155,.695,.909)], trim)
+        oval_shell("Polished rim", [(.246,.696,.913),(.258,.695,.914),(.269,.686,.905)], rim)
+        oval_shell("Isolation gap", [(.267,.682,.899),(.286,.681,.897),(.293,.665,.879)], trim)
+        oval_shell("Ear cup face", [
+            (.288,.661,.871),(.305,.664,.875),(.325,.653,.863),(.347,.625,.834),
+            (.371,.555,.731),(.395,.419,.549),(.406,.245,.322),(.41,.055,.072)], satin)
+        oval_shell("Inner mesh", [(-.256,.478,.647),(-.215,.475,.635)], knit)
+
+        # A continuous, open ear pad. Creases are strongest at its outer seam.
+        rings = []
+        for j in range(36):
+            t = 2*pi*j/36
+            ring = []
+            for i in range(320):
+                a = 2*pi*i/320
+                pleat = (.5+.5*math.sin(58*a+1.6*math.sin(7*a)+.45*math.cos(14*a)))**4
+                fold = .022*pleat*(.5+.5*math.cos(t))**2
+                x = -.365 + .215*soft(math.sin(t),.82) - fold*.7
+                y = (.551+.178*soft(math.cos(t),.82)-fold)*math.sin(a)
+                z = (.735+.196*soft(math.cos(t),.82)-fold)*math.cos(a)
+                ring.append(pos(x,y,z))
+            rings.append(ring)
+        loft("Pleated ear cushion", rings, leather, p, closed=True)
+        tube([pos(-.277,.705*math.sin(a),.907*math.cos(a))
+              for a in [i*pi/18 for i in range(37)]], .008, stitch, p)
+
+        # The frame wraps over the cup and terminates at the two pivot pins.
+        rings = []
+        for i in range(85):
+            a = math.radians(-99+198*i/84)
+            width = .107+.077*math.exp(-(a/.5)**2)
+            rings.append([pos(.06+width*soft(math.cos(t)),
+                (.767+.047*soft(math.sin(t)))*math.sin(a),
+                (1.003+.053*soft(math.sin(t)))*math.cos(a)) for t in section])
+        loft("Swivel yoke", rings, satin, p)
+        stone(pos(.058, -.035, 1.058), (.108,.256,.163), shell, p, e=.34)
+        rod(pos(.055, -.034, 1.12), pos(.055, -.034, 1.23), .087, trim, p)
+        for sign in (-1,1):
+            rod(pos(.06,sign*.699,-.133),pos(.06,sign*.779,-.133),.090,trim,p)
+            rod(pos(.06,sign*.752,-.133),pos(.06,sign*.811,-.133),.074,rim,p)
+
+        def lettering(label, offset, size, outer, material):
+            data = bpy.data.curves.new("Lettering", "FONT")
+            data.body = label
+            data.align_x = "CENTER"
+            data.align_y = "CENTER"
+            data.size = size
+            data.shear = .35 if outer else 0
+            data.offset = .009 if outer else 0
+            data.extrude = .001
+            ob = bpy.data.objects.new("Inlay",data)
+            scene.collection.objects.link(ob)
+            ob.location = offset
+            ob.scale = (1.18 if outer else 1, .81 if outer else 1, 1)
+            finish(ob,material,p,(90,0,90*side*(1 if outer else -1)))
+
+        lettering("BOSE",pos(.411,0,-.026),.191,True,ink)
+        lettering("L" if side<0 else "R",pos(-.258,0,.015),.58,False,ash)
+
+        # Recessed microphone, audio jack and the side-specific controls.
+        oval(pos(.36,-.497*side,.14),(.027,.016,.045),trim,p)
+        if side > 0:
+            stone(pos(.393,0,.42),(.012,.149,.052),ink,p,e=.74)
+            rod(pos(.39,.03,.42),pos(.418,.03,.42),.072,rim,p,bevel=.009)
+            rod(pos(.414,.03,.42),pos(.421,.03,.42),.043,ink,p,bevel=.003)
+            oval(pos(.415,-.103,.42),(.009,.009,.011),mint,p)
+            for a in range(3):
+                for b in range(5):
+                    y,z = .466+.036*a,.153+.036*b
+                    radius = math.hypot(y/.664, z/.875)
+                    x = .371 - (radius-.84)*.235
+                    oval(pos(x,y,z),(.012,.009,.009),trim,p)
+            for n in (-1,0,1):
+                a = .40+.185*n
+                stone(pos(.043,-.697*math.cos(a),-.96*math.sin(a)),(.065,.052,.077),
+                      trim,p,(math.degrees(a),0,0),e=.59)
+                stone(pos(.043,-.722*math.cos(a),-.969*math.sin(a)),(.051,.039,.064),
+                      rim,p,(math.degrees(a),0,0),e=.63)
+        else:
+            stone(pos(.03,-.597,-.54),(.084,.085,.235),trim,p,(32,0,0),e=.58)
+            stone(pos(.03,-.61,-.55),(.071,.077,.21),satin,p,(32,0,0),e=.56)
+            rod(pos(.02,-.202,-.832),pos(.02,-.222,-.94),.052,trim,p,bevel=.009)
+    scene.render.resolution_x = scene.render.resolution_y = 448
+    scene.cycles.samples = 28
+    scene.cycles.use_denoising = True
+    scene.camera.data.ortho_scale = 4.65
+    scene.camera.location = (0,-9,1.94)
+    scene.camera.rotation_euler = (-v(scene.camera.location)).to_track_quat("-Z","Y").to_euler()
+
 def speakers(style):
     for i in ([-1,1] if style=="Stereo" else [0]):
         p=empty("Speaker", root,(i*1.035,i*.15,-.12))
@@ -236,7 +416,8 @@ def display(style):
 
 for style in kinds:
     setup()
-    if style in ("Band","Cushion"): headset(style)
+    if style == "QC35II": quietcomfort()
+    elif style in ("Band","Cushion"): headset(style)
     elif style in ("Mini","Stereo","Pod"): speakers(style)
     elif style in ("Monitor","Laptop"):display(style)
     else:buds(style)
@@ -244,7 +425,8 @@ for style in kinds:
     target.mkdir(parents=True,exist_ok=True)
     for frame in range(1 if proof else frames):
         theta = 2*pi*frame/frames
-        root.rotation_euler = (math.radians(5)*math.sin(theta), math.radians(-3)*math.cos(theta), theta+math.radians(12))
+        start = -37 if style == "QC35II" else 12
+        root.rotation_euler = (math.radians(5)*math.sin(theta), math.radians(-3)*math.cos(theta), theta+math.radians(start))
         root.location.z = .045*math.sin(2*theta)
         path=target/("%03d.png"%frame)
         if path.is_file() and not proof:continue

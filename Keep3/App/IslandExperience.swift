@@ -134,15 +134,15 @@ enum IslandHeadphoneFinish: String, CaseIterable, Codable, Sendable, Identifiabl
 }
 
 enum IslandDeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
-  case stem, bud, air, seal, sport, band, cushion, pod, mini, stereo, monitor, laptop
+  case stem, bud, air, seal, sport, band, qc35ii, cushion, pod, mini, stereo, monitor, laptop
   var id: String { rawValue }
-  var asset: String { "Device" + rawValue.capitalized }
+  var asset: String { self == .qc35ii ? "DeviceQC35II" : "Device" + rawValue.capitalized }
   var systemSymbol: String {
     switch self {
     case .stem, .bud, .air: "airpods"
     case .seal, .sport: "airpodspro"
     case .band: "airpodsmax"
-    case .cushion: "headphones"
+    case .qc35ii, .cushion: "headphones"
     case .pod: "homepod.fill"
     case .mini: "homepodmini.fill"
     case .stereo: "hifispeaker.2.fill"
@@ -158,6 +158,7 @@ enum IslandDeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case .seal: "AirPods Pro 2"
     case .sport: "AirPods Pro 3"
     case .band: "AirPods Max"
+    case .qc35ii: "Bose QC35 II"
     case .cushion: "无线耳机"
     case .pod: "HomePod"
     case .mini: "HomePod mini"
@@ -168,11 +169,27 @@ enum IslandDeviceKind: String, CaseIterable, Codable, Sendable, Identifiable {
   }
 
   static func detect(
-    _ name: String, productID: UInt32? = nil, transport: IslandAudioRoute = .unknown
+    _ name: String, productID: UInt32? = nil, vendorID: UInt32? = nil,
+    transport: IslandAudioRoute = .unknown
   ) -> Self {
-    // Prefer the manufacturer model when available, even if a user renamed the device.
-    if let productID, let known = bluetoothModels[productID] { return known }
+    // Product IDs belong to the manufacturer. A user-supplied name can
+    // change, and the same numeric ID can occur in another vendor's range.
+    let bose = vendorID == 0x009E || vendorID == 0x05A7
+    if bose, productID == 0x4020 { return .qc35ii }
+    if vendorID == nil || vendorID == 0x004C || vendorID == 0x05AC,
+      let productID, let known = bluetoothModels[productID]
+    {
+      return known
+    }
     let label = name.lowercased().filter { $0.isLetter || $0.isNumber }
+    if vendorID == nil || bose, productID == nil || productID == 0 || productID == 0x4020,
+      [
+        "boseqc35ii", "bosequietcomfort35ii", "qc35ii", "quietcomfort35ii",
+        "boseqc35series2", "bosequietcomfort35series2",
+      ].contains(label)
+    {
+      return .qc35ii
+    }
     if label.contains("airpodsmax") { return .band }
     if label.contains("airpodspro") {
       return label.contains("pro3") || label.contains("pro第3") ? .sport : .seal

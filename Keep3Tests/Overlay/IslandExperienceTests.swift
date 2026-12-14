@@ -225,6 +225,149 @@ final class IslandExperienceTests: XCTestCase {
     XCTAssertEqual(IslandPowerReading.estimate(3630), 61)
   }
 
+  func testSingleBatteryIgnoresEmptyAndStaleEarSlotsAndUsesItsOwnThreshold() {
+    var raw = [
+      "isMultiBatteryDevice": 0, "batteryPercentSingle": 60,
+      "batteryPercentLeft": 0, "batteryPercentRight": 0, "batteryPercentCase": 0,
+      "batteryPercentCombined": 0,
+    ]
+    let reading = IslandHeadset.reading(name: "Headphones", values: raw)
+    XCTAssertEqual(reading.charge, 60)
+    XCTAssertEqual(reading.displayLevels.map(\.0), ["电量"])
+    XCTAssertEqual(reading.displayLevels.map(\.1), [60])
+    XCTAssertNil(reading.change(from: [.init(name: reading.name, charge: 70)], threshold: 20))
+    raw["batteryPercentLeft"] = 95
+    raw["batteryPercentCase"] = 83
+    raw["batteryPercentSingle"] = 17
+    let next = IslandHeadset.reading(name: reading.name, values: raw)
+    XCTAssertEqual(next.displayLevels.map(\.1), [17])
+    XCTAssertEqual(next.change(from: [reading], threshold: 20), .accessoryLow(reading.name, 17))
+  }
+
+  func testMissingBatteryCapabilityFallsBackWithoutInventingDrainedParts() {
+    var raw = [
+      "batteryPercentLeft": 0, "batteryPercentRight": 0, "batteryPercentCase": 0,
+      "batteryPercentSingle": 0, "batteryPercentCombined": 0,
+    ]
+    let missing = IslandHeadset.reading(name: "Headset", values: raw)
+    XCTAssertTrue(missing.displayLevels.isEmpty)
+    XCTAssertNil(missing.charge)
+    XCTAssertNil(missing.change(from: [.init(name: missing.name, charge: 81)], threshold: 20))
+    raw["batteryPercentSingle"] = 60
+    XCTAssertEqual(IslandHeadset.reading(name: "Headset", values: raw).displayLevels.map(\.1), [60])
+    raw["batteryPercentSingle"] = 255
+    raw["batteryPercentCombined"] = 43
+    XCTAssertEqual(IslandHeadset.reading(name: "Headset", values: raw).displayLevels.map(\.1), [43])
+    raw["batteryPercentCombined"] = 0
+    raw["batteryPercent"] = 100
+    XCTAssertEqual(IslandHeadset.reading(name: "Headset", values: raw).charge, 100)
+  }
+
+  func testSplitBatteryRetainsARealEmptyEarAndCaseNeverDrivesListeningAlerts() {
+    let device = IslandHeadset.reading(
+      name: "Buds",
+      values: [
+        "isMultiBatteryDevice": 1, "batteryPercentSingle": 80, "batteryPercentLeft": 0,
+        "batteryPercentRight": 45, "batteryPercentCase": 7,
+      ])
+    XCTAssertEqual(device.displayLevels.map(\.1), [0, 45, 7])
+    XCTAssertEqual(device.charge, 0)
+    let box = IslandHeadset.reading(
+      name: device.name,
+      values: [
+        "isMultiBatteryDevice": 1, "batteryPercentSingle": 0, "batteryPercentCase": 7,
+      ])
+    XCTAssertEqual(box.displayLevels.map(\.0), ["盒"])
+    XCTAssertNil(box.charge)
+    XCTAssertNil(box.change(from: [.init(name: box.name, charge: 82)], threshold: 20))
+  }
+
+  func testSilverHeadsetMatchesBothIDsAfterRenamingAndDoesNotClaimOtherModels() {
+    let reading = IslandHeadset.reading(
+      name: "Travel",
+      values: [
+        "vendorID": 0x009E, "productID": 0x4020, "isMultiBatteryDevice": 0,
+        "batteryPercentSingle": 60, "batteryPercentLeft": 0, "batteryPercentRight": 0,
+        "batteryPercentCase": 0,
+      ])
+    XCTAssertEqual(reading.kind, .qc35ii)
+    XCTAssertEqual(reading.name, "Travel")
+    XCTAssertEqual(reading.displayName, "Travel · Bose QC35 II")
+    XCTAssertEqual(reading.displayLevels.map(\.1), [60])
+    XCTAssertEqual(reading.kind.asset, "DeviceQC35II")
+    XCTAssertEqual(IslandHeadset.example(.qc35ii).displayName, "Bose QC35 II")
+    XCTAssertEqual(IslandDeviceKind.detect("Bose QuietComfort 35 II"), .qc35ii)
+    XCTAssertEqual(IslandDeviceKind.detect("QC35-II"), .qc35ii)
+    XCTAssertEqual(IslandDeviceKind.detect("Other", productID: 0x4020, vendorID: 0x05A7), .qc35ii)
+    XCTAssertEqual(IslandDeviceKind.detect("AirPods", productID: 0x4020, vendorID: 0x009E), .qc35ii)
+    XCTAssertEqual(IslandDeviceKind.detect("Other", productID: 0x4020, vendorID: 0x004C), .cushion)
+    XCTAssertEqual(IslandDeviceKind.detect("Other", productID: 0x4020), .cushion)
+    XCTAssertEqual(IslandDeviceKind.detect("Other", productID: 0x2024, vendorID: 0x009E), .cushion)
+    XCTAssertEqual(IslandDeviceKind.detect("Other", productID: 0x2024, vendorID: 0x004C), .seal)
+    XCTAssertEqual(IslandDeviceKind.detect("Bose QC35"), .cushion)
+    XCTAssertEqual(IslandDeviceKind.detect("Bose QuietComfort 45"), .cushion)
+    XCTAssertEqual(
+      IslandDeviceKind.detect("Bose QC35 II", productID: 0x4039, vendorID: 0x009E), .cushion)
+  }
+
+  func testDevicePreviewMaintainsFrameOrderAndStopsWhenHiddenOrRemoved() throws {
+    let panel = NSPanel(
+      contentRect: CGRect(x: 0, y: 0, width: 112, height: 112),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let view = IslandDeviceTurntableView(frame: panel.contentRect(forFrameRect: panel.frame))
+    defer { panel.contentView = nil }
+    panel.contentView = view
+    view.configure(
+      kind: .qc35ii, finish: .automatic, grid: try XCTUnwrap(IslandDeviceFrames.atlas(.qc35ii)))
+    view.layoutSubtreeIfNeeded()
+    let layer = try XCTUnwrap(view.layer?.sublayers?.first)
+    let animation = try XCTUnwrap(layer.animation(forKey: "turntable") as? CAKeyframeAnimation)
+    XCTAssertEqual(animation.calculationMode, .discrete)
+    XCTAssertEqual(animation.duration, 4.8)
+    let cells = try XCTUnwrap(animation.values as? [NSValue])
+    XCTAssertEqual(cells.count, 144)
+    XCTAssertEqual(layer.contentsRect, cells[0].rectValue)
+    XCTAssertNil(view.hitTest(.init(x: 33, y: 38)))
+    for (i, cell) in cells.enumerated() {
+      let r = cell.rectValue
+      XCTAssertEqual(r.width * 12, 1, accuracy: 0.0001)
+      XCTAssertEqual(r.height * 12, 1, accuracy: 0.0001)
+      XCTAssertEqual(Int((r.minX * 12).rounded()), i % 12)
+      XCTAssertEqual(11 - Int((r.minY * 12).rounded()), i / 12)
+    }
+    func pixels(_ draw: (CGContext) -> Void) throws -> Data {
+      let c = try XCTUnwrap(
+        CGContext(
+          data: nil, width: 112, height: 112, bitsPerComponent: 8, bytesPerRow: 448,
+          space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      draw(c)
+      return Data(bytes: try XCTUnwrap(c.data), count: 448 * 112)
+    }
+    view.stop()
+    for frame in [0, 11, 12, 36, 72, 108, 143] {
+      let image = try XCTUnwrap(IslandDeviceFrames.frame(.qc35ii, index: frame))
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.contentsRect = cells[frame].rectValue
+      CATransaction.commit()
+      let actual = try pixels { layer.render(in: $0) }
+      let expected = try pixels { $0.draw(image, in: CGRect(x: 0, y: 0, width: 112, height: 112)) }
+      XCTAssertEqual(actual, expected, "Incorrect frame \(frame)")
+    }
+    view.isHidden = true
+    XCTAssertNil(layer.animation(forKey: "turntable"))
+    view.isHidden = false
+    XCTAssertNotNil(layer.animation(forKey: "turntable"))
+    let band = try XCTUnwrap(IslandDeviceFrames.atlas(.band))
+    view.configure(kind: .band, finish: .silver, grid: band)
+    let silver = try pixels { layer.render(in: $0) }
+    view.configure(kind: .band, finish: .blue, grid: band)
+    XCTAssertNotEqual(try pixels { layer.render(in: $0) }, silver)
+    panel.contentView = nil
+    XCTAssertNil(layer.animation(forKey: "turntable"))
+  }
+
   func testHardwareMappingAndAllAtlasFramesAreAvailable() throws {
     XCTAssertEqual(IslandDeviceKind.detect("My buds", productID: 0x2024), .seal)
     XCTAssertEqual(IslandDeviceKind.detect("Family", transport: .airPlay), .stereo)
@@ -351,7 +494,7 @@ final class IslandExperienceTests: XCTestCase {
 
   func testDeviceNoticePreviewOnBothSurfaces() throws {
     let board = VStack(spacing: 14) {
-      ForEach([IslandDeviceKind.seal, .band, .mini, .laptop], id: \.self) { kind in
+      ForEach([IslandDeviceKind.seal, .band, .qc35ii, .mini, .laptop], id: \.self) { kind in
         let reading = IslandHeadset.example(kind)
         let camera = CGSize(width: 166, height: 32)
         HStack(alignment: .top, spacing: 22) {

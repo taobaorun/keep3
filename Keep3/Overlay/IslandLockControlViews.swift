@@ -52,7 +52,7 @@ struct IslandLockControlLayout: Equatable {
       return CGRect(
         x: (size.width - side) / 2 + offset, y: compact ? 91 : 116, width: side, height: side)
     case .seek:
-      return CGRect(x: inset, y: compact ? 58 : 78, width: header.width, height: compact ? 20 : 22)
+      return CGRect(x: inset, y: compact ? 57 : 77, width: header.width, height: compact ? 22 : 24)
     case .volume:
       return CGRect(x: inset + 29, y: compact ? 133 : 166, width: header.width - 58, height: 24)
     }
@@ -70,37 +70,18 @@ private struct IslandLockScrubber: View {
   let value: Double
   let enabled: Bool
   let label: String
+  var editing = false
+  var preview: ((Double?) -> Void)?
   let submit: (Double) -> Void
-  @GestureState private var draft: Double?
+  @State private var volumeDraft: Double?
 
-  private var fraction: Double { draft ?? value }
+  private var fraction: Double { volumeDraft ?? value }
 
   var body: some View {
-    GeometryReader { proxy in
-      let width = max(1, proxy.size.width)
-      ZStack(alignment: .leading) {
-        Capsule().fill(.white.opacity(0.29)).frame(height: draft == nil ? 4 : 6)
-        Capsule().fill(.white.opacity(0.96))
-          .frame(width: width * fraction, height: draft == nil ? 4 : 6)
-        if enabled {
-          Circle().fill(.white).frame(width: 10, height: 10)
-            .offset(x: max(0, width - 10) * fraction)
-            .scaleEffect(draft == nil ? 1 : 1.2)
-        }
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .contentShape(Rectangle())
-      .gesture(
-        DragGesture(minimumDistance: 0)
-          .updating($draft) { value, state, _ in
-            guard enabled else { return }
-            state = min(1, max(0, value.location.x / width))
-          }
-          .onEnded { value in
-            guard enabled, value.location.x.isFinite else { return }
-            submit(min(1, max(0, value.location.x / width)))
-          })
-    }
+    MediaScrubBar(
+      style: .lock, fraction: fraction, editing: editing || volumeDraft != nil, enabled: enabled,
+      preview: preview ?? { volumeDraft = $0 }, submit: submit
+    )
     .accessibilityRepresentation {
       Slider(
         value: Binding(
@@ -115,7 +96,6 @@ private struct IslandLockScrubber: View {
       .accessibilityLabel(label)
       .accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
     }
-    .allowsHitTesting(enabled)
   }
 }
 
@@ -150,15 +130,17 @@ struct IslandLockControlView: View {
       Group {
         switch role {
         case .seek:
-          if let total = track.duration, let initial = track.position(at: .now) {
-            TimelineView(.periodic(from: .now, by: 1)) { time in
+          if let sample = MediaProgressSample(track) {
+            MediaProgressClock(sample: sample, scrubber: feed.scrubber) { position, editing in
               IslandLockScrubber(
-                value: (track.position(at: time.date) ?? initial) / total,
-                enabled: enabled, label: title
+                value: position / sample.identity.duration, enabled: enabled, label: title,
+                editing: editing,
+                preview: { feed.scrubber.preview($0, for: sample.identity) }
               ) { value in
                 commit(token: controls.token, value: value)
               }
             }
+            .id(sample.identity)
           }
         case .volume:
           if let volume = controls.volume {
@@ -210,9 +192,10 @@ struct IslandLockInteractiveCard: View {
         IslandLockMusicCard(track: track, material: material).header(compact: layout.compact)
           .frame(width: layout.header.width, height: layout.header.height)
           .position(x: layout.header.midX, y: layout.header.midY)
-        if let total = track.duration, let initial = track.position(at: .now) {
-          TimelineView(.periodic(from: .now, by: 1)) { time in
-            let position = (track.position(at: time.date) ?? initial).rounded(.down)
+        if let sample = MediaProgressSample(track) {
+          MediaProgressClock(sample: sample, scrubber: feed.scrubber) { progress, _ in
+            let position = progress.rounded(.down)
+            let total = sample.identity.duration
             HStack {
               Text(MediaSurfacePresentation.timeLabel(position))
               Spacer()
@@ -221,7 +204,7 @@ struct IslandLockInteractiveCard: View {
             .font(.system(size: 11, weight: .medium)).monospacedDigit()
           }
           .frame(width: layout.header.width, height: 14)
-          .position(x: layout.header.midX, y: layout.rect(.seek).maxY + 5)
+          .position(x: layout.header.midX, y: layout.rect(.seek).maxY + 4)
         } else {
           Text("此来源未提供播放进度").font(.caption).foregroundStyle(.white.opacity(0.8))
             .position(x: layout.header.midX, y: layout.rect(.seek).midY + 4)

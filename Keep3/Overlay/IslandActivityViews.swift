@@ -210,6 +210,7 @@ struct IslandPairView: View {
   let style: TopSurfacePresentationStyle
   let size: CGSize
   let actions: TopSurfaceActions
+  var scrubber: MediaScrubState?
   @Environment(\.islandOptions) private var render
   @Environment(\.displayScale) private var scale
 
@@ -297,39 +298,19 @@ struct IslandPairView: View {
         }.lineLimit(1)
       }
       Spacer(minLength: 0)
-      if player.progressFraction != nil {
-        TimelineView(.animation(minimumInterval: 1, paused: !player.isPlaying)) { tick in
-          let fraction = player.resolvedProgressFraction(at: tick.date) ?? 0
-          GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-              Capsule().fill(.white.opacity(0.22))
-              Capsule().fill(.white.opacity(0.86))
-                .frame(width: geometry.size.width * fraction)
-            }
-            .frame(height: 3.5)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-              DragGesture(minimumDistance: 0)
-                .onEnded { drag in
-                  guard player.canSeek, media.areControlsEnabled,
-                    let duration = player.duration, geometry.size.width > 0
-                  else { return }
-                  let ratio = min(1, max(0, drag.location.x / geometry.size.width))
-                  actions.onMediaAction(.seek(to: duration * ratio))
-                })
-          }
-          .frame(height: 12)
-          .accessibilityElement(children: .ignore)
-          .accessibilityLabel("播放进度")
-          .accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
-        }
+      if let sample = MediaProgressSample(media) {
+        MediaProgressRow(
+          sample: sample, scrubber: scrubber ?? MediaScrubState(sample), metrics: nil,
+          onAction: actions.onMediaAction
+        )
+        .padding(.vertical, -6)
       }
       HStack(spacing: 2) {
         ForEach(Array(player.primaryActions.enumerated()), id: \.offset) { _, action in
           if action == .togglePlayPause && player.interval(forward: false) != nil {
             MediaJumpControl(
-              player: player, forward: false, onAction: actions.onMediaAction, size: 15)
+              player: player, forward: false, onAction: actions.onMediaAction, size: 15,
+              scrubber: scrubber)
           }
           Button {
             actions.onMediaAction(action)
@@ -356,7 +337,8 @@ struct IslandPairView: View {
               : action == .previous ? "media.action.previous" : "media.action.next")
           if action == .togglePlayPause && player.interval(forward: true) != nil {
             MediaJumpControl(
-              player: player, forward: true, onAction: actions.onMediaAction, size: 15)
+              player: player, forward: true, onAction: actions.onMediaAction, size: 15,
+              scrubber: scrubber)
           }
         }
       }

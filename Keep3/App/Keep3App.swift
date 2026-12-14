@@ -349,7 +349,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     lockPresenter.onLockChanged = { [weak self] locked in self?.updateLock(locked) }
     lockPresenter.onPresentationChanged = { [weak self] active in self?.monitorLock(active) }
-    lockPresenter.onControl = { [weak self] request in self?.handleLockControl(request) }
+    lockPresenter.onControl = { [weak self] request in
+      await self?.handleLockControl(request) ?? false
+    }
     lockPresenter.onPreviewChanged = { [weak self] in self?.renderSelectedSurface() }
     lockPresenter.onTransition = { [weak self] cue in self?.handleLockTransition(cue) }
     preferences.island.onPreviewLockSound = { [weak self] cue in
@@ -675,6 +677,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Lock widgets have a separate presentation group. A Space change alone
     // must not tear it down while the lock screen is settling.
     if event == .activeSpaceChanged && isScreenLocked { return }
+    // A Space transition is part of normal unlocking. Only a physical display
+    // change should interrupt the already noninteractive exit of the lock group.
+    if event == .displayConfigurationChanged && !isScreenLocked {
+      lockPresenter.refreshDisplays()
+    }
     if event == .activeSpaceChanged || event == .displayConfigurationChanged {
       refreshIslandVisibility()
     }
@@ -802,6 +809,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func handleCalendarState(_ state: CalendarSessionState) {
+    if state == .denied || state == .restricted || state == .needsPermission {
+      lockPresenter.removeCalendar()
+    }
     let prior = calendarState.events.first?.occurrence
     calendarState = state
     calendarRevision &+= 1
@@ -1094,6 +1104,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       onMediaAction: { [weak self] action in
         self?.handleMediaAction(action)
       },
+      onProgressCommand: { [weak self] identity, action, willSend in
+        guard let self, let current = self.availableMediaSnapshot, identity.matches(current)
+        else { return false }
+        return await self.mediaCommandCoordinator.perform(
+          action, willSend: willSend,
+          revalidate: { self.availableMediaSnapshot.map { identity.matches($0) } == true })
+      },
       onCycle: { [weak self] in self?.cycleExpanded(.next) },
       onTopEdge: { [weak self] in self?.openFromTopEdge() },
       onSelectExpanded: { [weak self] choice in self?.selectExpanded(choice) },
@@ -1267,14 +1284,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  private func handleMediaAction(_ action: MediaSurfaceAction) {
+  private var availableMediaSnapshot: MediaSessionSnapshot? {
     guard isSurfaceAvailable, !isScreenLocked, isMediaOwningSurface,
       let current = currentMediaSnapshot, current.subscriptionEpoch == activeMediaEpoch,
       sourceMediaPayload?.sessionID == current.session.sessionID,
       sourceMediaPayload?.contentRevision == current.contentRevision,
       sourceMediaPayload?.capabilityRevision == current.capabilityRevision,
       sourceMediaPayload?.areControlsEnabled == true
-    else { return }
+    else { return nil }
+    return current
+  }
+
+  private func handleMediaAction(_ action: MediaSurfaceAction) {
+    guard let current = availableMediaSnapshot else { return }
     if case .openPlayer(let bundleIdentifier) = action {
       guard current.session.sourceBundleIdentifier == bundleIdentifier else { return }
       topSurfaceController
@@ -1303,7 +1325,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.currentMediaSnapshot?.contentRevision == current.contentRevision,
         self.currentMediaSnapshot?.capabilityRevision == current.capabilityRevision
       else { return }
-      _ = await self.mediaCommandCoordinator.perform(action)
+      _ = await self.mediaCommandCoordinator.perform(
+        action, revalidate: { self.availableMediaSnapshot != nil })
     }
   }
 
@@ -2099,12 +2122,12 @@ extension AppDelegate {
 
   fileprivate func handleLockTransition(_ cue: IslandLockCue) {
     let options = islandOptions
-    if liveSourcesEnabled, cue.enabled(in: options) { lockAudio.play(cue) }
     if cue == .unlock, options.lockGlyph, options.lockWidgets,
-      isSurfaceAvailable, !isScreenLocked, timeline.notice == nil
+      displayLifecycleCoordinator.isAvailable, !isScreenLocked, timeline.notice == nil
     {
       timeline.present(.unlocked, options: options)
     }
+    if liveSourcesEnabled, cue.enabled(in: options) { lockAudio.play(cue) }
   }
 
   fileprivate func makeLockSummary() -> IslandLockSummary? {
@@ -2186,20 +2209,19 @@ extension AppDelegate {
     lockPresenter.updatePlayback(track)
   }
 
-  private func handleLockControl(_ request: IslandLockRequest) {
-    Task { @MainActor [weak self] in
-      guard let self, self.liveSourcesEnabled, self.isSurfaceAvailable, self.isScreenLocked,
-        self.displayLifecycleCoordinator.isAvailable, self.lockPresenter.accepts(request)
-      else { return }
-      await self.lockTransport.perform(
-        request, confirmed: true, from: self.lockMediaSource, epoch: self.activeMediaEpoch,
-        options: self.islandOptions, policy: self.mediaPreferences.sourcePolicy,
-        output: self.monitoringLock ? self.systemMonitor.state.output : nil
-      ) { [weak self] value in
+  private func handleLockControl(_ request: IslandLockRequest) async -> Bool {
+    guard liveSourcesEnabled, isSurfaceAvailable, isScreenLocked,
+      displayLifecycleCoordinator.isAvailable, lockPresenter.accepts(request)
+    else { return false }
+    return await lockTransport.perform(
+      request, confirmed: true, from: lockMediaSource, epoch: activeMediaEpoch,
+      options: islandOptions, policy: mediaPreferences.sourcePolicy,
+      output: monitoringLock ? systemMonitor.state.output : nil,
+      revalidate: { self.lockPresenter.accepts(request) },
+      setVolume: { [weak self] value in
         guard let self, self.monitoringLock, self.lockPresenter.accepts(request) else { return }
         self.systemMonitor.setVolume(value)
-      }
-    }
+      })
   }
 
   private func monitorLock(_ active: Bool) {

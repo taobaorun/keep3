@@ -5,6 +5,7 @@ import Foundation
     private let onSnapshot: MediaAdapterSnapshotDelivery
     private var contentRevision: UInt64 = 1
     private var isStarted = false
+    private var seekPosition: TimeInterval?
     private var playbackState = MediaPlaybackState.playing
 
     init(onSnapshot: @escaping MediaAdapterSnapshotDelivery) {
@@ -38,6 +39,15 @@ import Foundation
       }
       if action == .next || action == .previous {
         contentRevision &+= 1
+        seekPosition = nil
+        await onSnapshot(makeSnapshot())
+      } else if case .seek(let value) = action {
+        // Reproduce a player publishing an old position before settling.
+        guard (0...240).contains(value) else { return .rejected }
+        await onSnapshot(makeSnapshot())
+        do { try await Task.sleep(for: .milliseconds(650)) } catch { return .rejected }
+        guard isStarted, contentRevision == target.contentRevision else { return .rejected }
+        seekPosition = value
         await onSnapshot(makeSnapshot())
       } else if action == .togglePlayPause {
         playbackState = playbackState == .playing ? .paused : .playing
@@ -57,7 +67,7 @@ import Foundation
             album: "Visual System 2.0",
             applicationName: "网易云音乐",
             duration: 240,
-            progress: Double(contentRevision * 12),
+            progress: seekPosition ?? Double(contentRevision * 12),
             capabilities: MediaCapability.allCases.map(\.rawValue)
           )
         )!,
