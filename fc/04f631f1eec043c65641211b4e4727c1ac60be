@@ -1,0 +1,22 @@
+distribution/release-notes/1.0.6.md
+  s_1258edea7ad543::t_9ce7694d1643fe 34-35
+  s_1258edea7ad543::t_b17dc35cc49437 29-33,36-46
+CHANGELOG.md
+  s_1258edea7ad543::t_b17dc35cc49437 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fc04f631f1eec043c65641211b4e4727c1ac60be",
+  "prompts": {},
+  "sessions": {
+    "s_1258edea7ad543": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2699d-2827-72d3-b76f-a4a7faed73b9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}
