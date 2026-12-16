@@ -1,9 +1,47 @@
 import AppKit
 import SwiftUI
 
+/// Browsers can refresh the remote item ID throughout a single video.
+/// Keep command revisions out of the cover's SwiftUI identity.
 struct MediaArtworkTransitionIdentity: Hashable, Sendable {
-  let contentRevision: UInt64
+  let sessionID: String
+  let title: String?
+  let artist: String?
+  let album: String?
   let artworkRevision: UInt64
+}
+
+enum MediaArtworkMotion {
+  case dissolve, softFocus
+
+  init(enabled: Bool, reduceMotion: Bool) {
+    self = enabled && !reduceMotion ? .softFocus : .dissolve
+  }
+
+  var duration: TimeInterval { self == .softFocus ? 0.28 : 0.12 }
+
+  func midpointBlur(size: CGFloat) -> CGFloat {
+    self == .softFocus ? size * 0.085 : 0
+  }
+
+  func transition(size: CGFloat) -> AnyTransition {
+    // At 50% opacity both layers reach the same 1.7 pt blur on a 20 pt cover.
+    .modifier(
+      active: ArtworkDissolve(radius: 2 * midpointBlur(size: size), opacity: 0),
+      identity: ArtworkDissolve(radius: 0, opacity: 1))
+  }
+
+  private struct ArtworkDissolve: ViewModifier {
+    let radius: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+      content
+        .blur(radius: radius, opaque: true)
+        .opacity(opacity)
+        .blendMode(.plusLighter)
+    }
+  }
 }
 
 extension MediaSurfacePayload {
@@ -31,6 +69,7 @@ extension MediaSurfacePayload {
 
 struct MediaSurfacePresentation: Equatable, Sendable {
   let sessionID: String
+  let contentRevision: UInt64
   let sourceBundleIdentifier: String?
   let playerApplicationName: String?
   let title: String
@@ -67,6 +106,7 @@ struct MediaSurfacePresentation: Equatable, Sendable {
   init(payload: MediaSurfacePayload) {
     let session = payload.session
     sessionID = payload.sessionID
+    contentRevision = payload.contentRevision
     sourceBundleIdentifier = session?.sourceBundleIdentifier.flatMap {
       MediaPreferences.isPersistableBundleIdentifier($0) ? $0 : nil
     }
@@ -80,7 +120,10 @@ struct MediaSurfacePresentation: Equatable, Sendable {
       ? session?.applicationName : nil
     artworkData = session?.artworkData
     artworkTransitionIdentity = MediaArtworkTransitionIdentity(
-      contentRevision: payload.contentRevision,
+      sessionID: payload.sessionID,
+      title: session?.title,
+      artist: session?.artist,
+      album: session?.album,
       artworkRevision: payload.artworkRevision
     )
     level = payload.level
@@ -404,10 +447,6 @@ struct MediaSurfaceView: View {
     // returning to compact mode can focus its newly mounted play surface.
     .id(presentation.isExpanded)
     .transition(reduceMotion || keyboardNavigation ? .identity : .islandSwap)
-    .animation(
-      artworkAnimation,
-      value: presentation.artworkTransitionIdentity
-    )
     .foregroundStyle(.white)
     .background { mediaBackground(artwork: artwork.image) }
     .standaloneIsland(
@@ -737,6 +776,24 @@ struct MediaSurfaceView: View {
     size: CGFloat,
     cornerRadius: CGFloat
   ) -> some View {
+    let identity = presentation.artworkTransitionIdentity
+    let motion = MediaArtworkMotion(
+      enabled: presentation.appearance.usesSoftArtworkTransition, reduceMotion: reduceMotion)
+    return ZStack {
+      artworkContent(artwork: artwork, size: size)
+        .frame(width: size, height: size)
+        .clipped()
+        .id(identity)
+        .transition(motion.transition(size: size))
+    }
+    // Add the two fading covers inside their own layer so the black island
+    // doesn't show through at the midpoint.
+    .compositingGroup()
+    .animation(.easeInOut(duration: motion.duration), value: identity)
+    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+  }
+
+  private func artworkContent(artwork: CGImage?, size: CGFloat) -> some View {
     Group {
       if let artwork,
         presentation.appearance.artworkTreatment != .gradient
@@ -760,12 +817,6 @@ struct MediaSurfaceView: View {
           .background(.white.opacity(0.1))
       }
     }
-    .frame(width: size, height: size)
-    .clipShape(
-      RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    )
-    .id(presentation.artworkTransitionIdentity)
-    .transition(artworkTransition)
   }
 
   private var compactMetadata: some View {
@@ -1191,29 +1242,6 @@ struct MediaSurfaceView: View {
     }
   }
 
-  private var artworkAnimation: Animation? {
-    guard presentation.appearance.showsArtworkFlip, !reduceMotion else {
-      return .easeInOut(duration: 0.12)
-    }
-    return .easeInOut(duration: 0.46)
-  }
-
-  private var artworkTransition: AnyTransition {
-    guard presentation.appearance.showsArtworkFlip, !reduceMotion else {
-      return .opacity
-    }
-    return .asymmetric(
-      insertion: .modifier(
-        active: ArtworkFlipModifier(angle: -88, opacity: 0.25),
-        identity: ArtworkFlipModifier(angle: 0, opacity: 1)
-      ),
-      removal: .modifier(
-        active: ArtworkFlipModifier(angle: 88, opacity: 0),
-        identity: ArtworkFlipModifier(angle: 0, opacity: 1)
-      )
-    )
-  }
-
   @ViewBuilder
   private func mediaBackground(artwork: CGImage?) -> some View {
     switch presentationStyle {
@@ -1426,21 +1454,6 @@ struct MediaNotchQuickPeekLayout: Equatable {
   }
 }
 
-private struct ArtworkFlipModifier: ViewModifier {
-  let angle: Double
-  let opacity: Double
-
-  func body(content: Content) -> some View {
-    content
-      .rotation3DEffect(
-        .degrees(angle),
-        axis: (x: 0, y: 1, z: 0),
-        perspective: 0.72
-      )
-      .opacity(opacity)
-  }
-}
-
 struct MediaBadges: View {
   let player: MediaSurfacePresentation
 
@@ -1538,7 +1551,7 @@ struct MediaPlaybackRateMenu: View {
     .accessibilityIdentifier("media.action.playbackRate")
     .onDisappear { cancelMenu() }
     .onChange(of: player.sessionID) { cancelMenu() }
-    .onChange(of: player.artworkTransitionIdentity.contentRevision) { cancelMenu() }
+    .onChange(of: player.contentRevision) { cancelMenu() }
     .onChange(of: player.playbackRates) { cancelMenu() }
     .onChange(of: player.areControlsEnabled) { cancelMenu() }
   }
