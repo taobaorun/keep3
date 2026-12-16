@@ -114,4 +114,33 @@ enum WorkspaceNavigation {
         return running
       })
   }
+
+  static func join(
+    _ meeting: MeetingLink,
+    handler: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) },
+    launch: @MainActor (URL) async throws -> Void = {
+      _ = try await NSWorkspace.shared.open($0, configuration: configuration())
+    }
+  ) async -> Bool {
+    guard handler(meeting.url) != nil, !Task.isCancelled else { return false }
+    do {
+      try await launch(meeting.url)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  static func offerMeetingLink(_ meeting: MeetingLink) {
+    let alert = NSAlert()
+    alert.messageText = "无法打开 " + meeting.provider + " 会议"
+    alert.addButton(withTitle: "复制会议链接")
+    alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+    NSApp.activate()
+    if alert.runModal() == .alertFirstButtonReturn {
+      let pasteboard = NSPasteboard.general
+      pasteboard.clearContents()
+      pasteboard.setString(meeting.url.absoluteString, forType: .string)
+    }
+  }
 }
