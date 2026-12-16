@@ -4,6 +4,86 @@ import XCTest
 
 @MainActor
 final class SurfaceNavigationCoordinatorTests: XCTestCase {
+  func testDefaultMonthIsTemporaryForPointerKeyboardAndSwipe() {
+    for cause in [SurfaceTransitionCause.pointer, .keyboard, .gesture] {
+      let coordinator = SurfaceNavigationCoordinator()
+      coordinator.setAvailability(true, for: .priorities)
+      coordinator.setAvailability(true, for: .calendar)
+      coordinator.setHovering(true)
+      if cause == .gesture {
+        coordinator.apply(.advanceDepth, preferMonth: true)
+      } else {
+        coordinator.expand(cause: cause, preferMonth: true)
+      }
+      XCTAssertEqual(coordinator.state.selectedComponent, .calendar)
+      XCTAssertEqual(coordinator.state.level, .expanded)
+      XCTAssertTrue(coordinator.userExpanded)
+      if cause == .pointer {
+        coordinator.setHovering(false)
+      } else {
+        coordinator.dismissExpansion()
+      }
+      XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+      XCTAssertEqual(coordinator.state.level, .compact)
+      XCTAssertEqual(coordinator.state.selectionSource, .fallback)
+    }
+  }
+
+  func testCalendarDefaultDoesNotDismissPlaybackOrChangeManualChoice() {
+    let coordinator = SurfaceNavigationCoordinator()
+    coordinator.setAvailability(true, for: .priorities)
+    coordinator.setAvailability(true, for: .calendar)
+    coordinator.beginMediaSession("playing")
+    coordinator.expand(cause: .pointer, preferMonth: true)
+    XCTAssertEqual(coordinator.state.selectedComponent, .calendar)
+    coordinator.dismissExpansion()
+    XCTAssertEqual(coordinator.state.selectedComponent, .media)
+    XCTAssertEqual(coordinator.state.selectionSource, .automaticMedia)
+    coordinator.expand(cause: .pointer, preferMonth: true)
+    coordinator.select(.priorities)
+    coordinator.expand(cause: .pointer, preferMonth: true)
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    coordinator.dismissExpansion()
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    XCTAssertEqual(coordinator.state.selectionSource, .manual)
+  }
+
+  func testExplicitExpansionAndDisabledOrUnavailableMonthKeepCurrentSource() {
+    let coordinator = SurfaceNavigationCoordinator()
+    coordinator.setAvailability(true, for: .priorities)
+    coordinator.expand(cause: .pointer, preferMonth: true)
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    coordinator.setAvailability(true, for: .calendar)
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    coordinator.dismissExpansion()
+    coordinator.expand(cause: .pointer, preferMonth: false)
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    coordinator.dismissExpansion()
+    // Explicit application and notice commands bypass the default page.
+    coordinator.setLevel(.expanded, cause: .pointer)
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    coordinator.dismissExpansion()
+    coordinator.expand(cause: .pointer, preferMonth: true)
+    coordinator.setAvailability(false, for: .calendar)
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    coordinator.setAvailability(true, for: .calendar)
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+  }
+
+  func testMonthSurvivesEndOfBackgroundPlaybackAndRestoresHardwareLevel() {
+    let coordinator = SurfaceNavigationCoordinator(showsFocusTitle: false)
+    coordinator.setAvailability(true, for: .priorities)
+    coordinator.setAvailability(true, for: .calendar)
+    coordinator.beginMediaSession("music")
+    coordinator.expand(cause: .pointer, preferMonth: true)
+    coordinator.endMediaSession("music")
+    XCTAssertEqual(coordinator.state.selectedComponent, .calendar)
+    XCTAssertEqual(coordinator.state.level, .expanded)
+    coordinator.dismissExpansion()
+    XCTAssertEqual(coordinator.state.selectedComponent, .priorities)
+    XCTAssertEqual(coordinator.state.level, .hardware)
+  }
+
   func testEmptyingTheLastCardClearsExpansionAndHonorsVisibilityChangedWhileEmpty() {
     let coordinator = SurfaceNavigationCoordinator()
     coordinator.setAvailability(true, for: .priorities)

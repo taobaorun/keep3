@@ -229,7 +229,7 @@ struct IslandCalendarSettings: View {
 
   var body: some View {
     IslandGroup("日程速览", "calendar.badge.clock") {
-      Toggle("展开时默认显示月历", isOn: $model.options.showMonth)
+      Toggle("展开灵动岛时优先显示月历", isOn: $model.options.showMonth)
         .accessibilityIdentifier("island.showMonth")
       Toggle("在月历日期下标记日程", isOn: $model.options.calendarIndicators)
         .accessibilityIdentifier("island.calendarIndicators")

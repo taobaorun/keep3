@@ -14,7 +14,7 @@ struct CalendarSettingsView: View {
       GroupBox("日历事件") {
         VStack(alignment: .leading, spacing: 12) {
           Toggle(
-            "在屏幕顶部显示即将开始的日程",
+            "启用日历组件",
             isOn: Binding(
               get: { preferences.isEnabled },
               set: { isEnabled in
@@ -79,6 +79,9 @@ struct CalendarSettingsView: View {
     if coordinator.isAuthorized, case .content(_, let refreshing, let failure) = coordinator.state {
       return .content(
         events: coordinator.compactEvents, isRefreshing: refreshing, refreshFailure: failure)
+    }
+    if preferences.isEnabled {
+      return coordinator.state.hasReadableContent ? .denied : coordinator.state
     }
     let now = Date()
     return .content(

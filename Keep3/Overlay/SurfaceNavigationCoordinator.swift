@@ -13,6 +13,12 @@ final class SurfaceNavigationCoordinator {
   private var isHovering = false
   private(set) var userExpanded = false
   private var isHoverPreviewed = false
+  // A preferred first page lasts for this expansion only. The actual resting
+  // selection, media ownership history and title visibility stay independent.
+  private var previewingMonth = false
+  private var displayedComponent: SurfaceComponentID {
+    previewingMonth && level == .expanded && isAvailable(.calendar) ? .calendar : selectedComponent
+  }
   private var mediaSessionID: String?
   private var manuallyDismissedMediaSessionID: String?
   private var idleMediaSessionID: String?
@@ -26,7 +32,7 @@ final class SurfaceNavigationCoordinator {
 
   var state: SurfaceNavigationState {
     SurfaceNavigationState(
-      selectedComponent: selectedComponent,
+      selectedComponent: displayedComponent,
       selectionSource: selectionSource,
       level: level,
       isHovering: isHovering,
@@ -74,6 +80,7 @@ final class SurfaceNavigationCoordinator {
       return
     }
     availability[component] = isAvailable
+    if component == .calendar && !isAvailable { previewingMonth = false }
     if !isAvailable { dismissedActivities.removeAll { $0 == component } }
     transitionCause = .availability
     if component == .priorities, selectedComponent == .priorities, isAvailable, level != .expanded {
@@ -163,7 +170,7 @@ final class SurfaceNavigationCoordinator {
   }
 
   private func moveSelection(_ direction: SurfaceNavigationDirection) -> Bool {
-    guard let selectedIndex = index(of: selectedComponent) else {
+    guard let selectedIndex = index(of: displayedComponent) else {
       selectedComponent = .priorities
       selectionSource = .fallback
       return true
@@ -183,6 +190,12 @@ final class SurfaceNavigationCoordinator {
       }
     }
     return false
+  }
+
+  func expand(cause: SurfaceTransitionCause, preferMonth: Bool) {
+    guard level != .expanded else { return }
+    previewingMonth = preferMonth && isAvailable(.calendar) && selectedComponent != .calendar
+    setLevel(.expanded, cause: cause)
   }
 
   func setLevel(
@@ -220,7 +233,7 @@ final class SurfaceNavigationCoordinator {
     publish()
   }
 
-  func apply(_ intent: SurfaceGestureIntent) {
+  func apply(_ intent: SurfaceGestureIntent, preferMonth: Bool = false) {
     switch intent {
     case .previousItem, .nextItem, .previousTrack, .nextTrack:
       return
@@ -238,9 +251,8 @@ final class SurfaceNavigationCoordinator {
         level = .compact
         didChange = true
       case .compact:
-        level = .expanded
-        userExpanded = true
-        didChange = true
+        expand(cause: .gesture, preferMonth: preferMonth)
+        return
       case .expanded:
         didChange = moveSelection(.next)
         if level != .compact {
@@ -486,6 +498,13 @@ final class SurfaceNavigationCoordinator {
     availability[.media] = false
     idleMediaSessionID = nil
     dismissedActivities.removeAll { $0 == .media }
+    if previewingMonth, selectedComponent == .media, isAvailable(.calendar) {
+      selectedComponent = isAvailable(.priorities) ? .priorities : .calendar
+      selectionSource = .mediaExit
+      transitionCause = .availability
+      publish()
+      return
+    }
     // A background player ending must not close the month or the card the
     // user is reading. Still publish the reduced set of navigation choices.
     if level == .expanded, selectedComponent != .media, isAvailable(selectedComponent) {
@@ -508,6 +527,7 @@ final class SurfaceNavigationCoordinator {
   }
 
   private func recordManualMediaSelection() {
+    previewingMonth = false
     pendingFocusChange = false
     idleMediaSessionID = nil
     lastManualChoice = selectedComponent
@@ -587,7 +607,10 @@ final class SurfaceNavigationCoordinator {
   }
 
   private func publish() {
-    if level != .expanded { userExpanded = false }
+    if level != .expanded {
+      userExpanded = false
+      previewingMonth = false
+    }
     generation &+= 1
     onStateChange(state)
   }
