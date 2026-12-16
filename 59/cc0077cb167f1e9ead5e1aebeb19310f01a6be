@@ -1,0 +1,23 @@
+.github/workflows/ci.yml
+  s_1bfa050585d67f::t_4652448b452400 65-89
+docs/verification/keep3-macos-compatibility.md
+  s_1bfa050585d67f::t_c0ed3600db2328 2,4,6,8,14,16,25,27,29,31,36,38,40,45,47,49
+  s_1bfa050585d67f::t_0b0dfd41434e45 1,3,5,7,9-11,13,15,17-24,26,28,30,32-35,37,39,41-44,46,48,50
+  s_1bfa050585d67f::t_249329dccd28bc 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "59cc0077cb167f1e9ead5e1aebeb19310f01a6be",
+  "prompts": {},
+  "sessions": {
+    "s_1bfa050585d67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27784-1d6f-7ab3-b879-423e617d9b91",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}
