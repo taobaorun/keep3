@@ -42,7 +42,7 @@ final class MediaPreferences: ObservableObject {
   @Published private(set) var expansionTrigger: SurfaceExpansionTrigger
   @Published private(set) var artworkTreatment: MediaArtworkTreatment
   @Published private(set) var showsWaveform: Bool
-  @Published private(set) var showsArtworkFlip: Bool
+  @Published private(set) var usesSoftArtworkTransition: Bool
   @Published private(set) var showsMediaTitleExtras: Bool
   @Published private(set) var secondaryAction: MediaSecondaryAction
   @Published private(set) var backgroundOpacity: Double
@@ -65,7 +65,8 @@ final class MediaPreferences: ObservableObject {
     static let expansionTrigger = "mediaExpansionTrigger"
     static let artworkTreatment = "mediaArtworkTreatment"
     static let waveform = "mediaShowsWaveform"
-    static let artworkFlip = "mediaShowsArtworkFlip"
+    // Preserve the existing opt-in when replacing the flip animation.
+    static let softArtworkTransition = "mediaShowsArtworkFlip"
     static let titleExtras = "mediaShowsTitleExtras"
     static let secondaryAction = "mediaSecondaryAction"
     static let backgroundOpacity = "mediaBackgroundOpacity"
@@ -100,8 +101,8 @@ final class MediaPreferences: ObservableObject {
       .flatMap(MediaArtworkTreatment.init(rawValue:)) ?? .artwork
     showsWaveform =
       defaults.object(forKey: Key.waveform) as? Bool ?? true
-    showsArtworkFlip =
-      defaults.object(forKey: Key.artworkFlip) as? Bool ?? false
+    usesSoftArtworkTransition =
+      defaults.object(forKey: Key.softArtworkTransition) as? Bool ?? false
     showsMediaTitleExtras =
       defaults.object(forKey: Key.titleExtras) as? Bool ?? false
     secondaryAction =
@@ -184,8 +185,8 @@ final class MediaPreferences: ObservableObject {
     update(\.showsWaveform, value: value, key: Key.waveform)
   }
 
-  func setShowsArtworkFlip(_ value: Bool) {
-    update(\.showsArtworkFlip, value: value, key: Key.artworkFlip)
+  func setUsesSoftArtworkTransition(_ value: Bool) {
+    update(\.usesSoftArtworkTransition, value: value, key: Key.softArtworkTransition)
   }
 
   func setShowsMediaTitleExtras(_ value: Bool) {
@@ -268,7 +269,7 @@ final class MediaPreferences: ObservableObject {
     MediaSurfaceAppearance(
       artworkTreatment: artworkTreatment,
       showsWaveform: showsWaveform,
-      showsArtworkFlip: showsArtworkFlip,
+      usesSoftArtworkTransition: usesSoftArtworkTransition,
       showsMediaTitleExtras: showsMediaTitleExtras,
       secondaryAction: secondaryAction,
       backgroundOpacity: backgroundOpacity,

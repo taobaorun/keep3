@@ -36,7 +36,7 @@ final class MediaPreferencesTests: XCTestCase {
     XCTAssertEqual(preferences.expansionTrigger, .hover)
     XCTAssertEqual(preferences.artworkTreatment, .artwork)
     XCTAssertTrue(preferences.showsWaveform)
-    XCTAssertFalse(preferences.showsArtworkFlip)
+    XCTAssertFalse(preferences.usesSoftArtworkTransition)
     XCTAssertFalse(preferences.showsMediaTitleExtras)
     XCTAssertEqual(preferences.secondaryAction, .none)
     XCTAssertEqual(preferences.backgroundOpacity, 0.94)
@@ -63,6 +63,15 @@ final class MediaPreferencesTests: XCTestCase {
     )
   }
 
+  func testSoftTransitionKeepsTheExistingCoverAnimationPreference() {
+    let defaults = makeDefaults()
+    defaults.set(true, forKey: "mediaShowsArtworkFlip")
+    let preferences = MediaPreferences(defaults: defaults)
+    XCTAssertTrue(preferences.appearance.usesSoftArtworkTransition)
+    preferences.setUsesSoftArtworkTransition(false)
+    XCTAssertFalse(defaults.bool(forKey: "mediaShowsArtworkFlip"))
+  }
+
   func testAppearanceSettingsPersistAndOpacityIsBounded() {
     let defaults = makeDefaults()
     let preferences = MediaPreferences(defaults: defaults)
@@ -70,7 +79,7 @@ final class MediaPreferencesTests: XCTestCase {
     preferences.setExpansionTrigger(.click)
     preferences.setArtworkTreatment(.monochrome)
     preferences.setShowsWaveform(false)
-    preferences.setShowsArtworkFlip(true)
+    preferences.setUsesSoftArtworkTransition(true)
     preferences.setShowsMediaTitleExtras(true)
     preferences.setSecondaryAction(.repeatOne)
     preferences.setBackgroundOpacity(9)
@@ -79,7 +88,7 @@ final class MediaPreferencesTests: XCTestCase {
     XCTAssertEqual(relaunched.expansionTrigger, .click)
     XCTAssertEqual(relaunched.artworkTreatment, .monochrome)
     XCTAssertFalse(relaunched.showsWaveform)
-    XCTAssertTrue(relaunched.showsArtworkFlip)
+    XCTAssertTrue(relaunched.usesSoftArtworkTransition)
     XCTAssertTrue(relaunched.showsMediaTitleExtras)
     XCTAssertEqual(relaunched.secondaryAction, .repeatOne)
     XCTAssertEqual(
@@ -91,7 +100,7 @@ final class MediaPreferencesTests: XCTestCase {
       MediaSurfaceAppearance(
         artworkTreatment: .monochrome,
         showsWaveform: false,
-        showsArtworkFlip: true,
+        usesSoftArtworkTransition: true,
         showsMediaTitleExtras: true,
         secondaryAction: .repeatOne,
         backgroundOpacity: 1

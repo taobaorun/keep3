@@ -357,7 +357,7 @@ final class MediaPlaybackRenderingTests: XCTestCase {
         sessionID: session.sessionID, contentRevision: 1, isExpanded: true,
         areControlsEnabled: true, session: session, playbackState: .playing,
         appearance: .init(
-          artworkTreatment: .gradient, showsWaveform: true, showsArtworkFlip: false,
+          artworkTreatment: .gradient, showsWaveform: true, usesSoftArtworkTransition: false,
           showsMediaTitleExtras: false, secondaryAction: action, backgroundOpacity: 1))
     }
     let off = try card(.repeatOne, active: false)

@@ -71,7 +71,7 @@ enum MediaSurfaceAction: Equatable, Sendable {
 struct MediaSurfaceAppearance: Equatable, Sendable {
   let artworkTreatment: MediaArtworkTreatment
   let showsWaveform: Bool
-  let showsArtworkFlip: Bool
+  let usesSoftArtworkTransition: Bool
   let showsMediaTitleExtras: Bool
   let secondaryAction: MediaSecondaryAction
   let backgroundOpacity: Double
@@ -81,7 +81,7 @@ struct MediaSurfaceAppearance: Equatable, Sendable {
   static let standard = MediaSurfaceAppearance(
     artworkTreatment: .artwork,
     showsWaveform: true,
-    showsArtworkFlip: false,
+    usesSoftArtworkTransition: false,
     showsMediaTitleExtras: false,
     secondaryAction: .none,
     backgroundOpacity: 0.94

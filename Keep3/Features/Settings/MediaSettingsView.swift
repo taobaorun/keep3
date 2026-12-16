@@ -99,10 +99,10 @@ struct MediaSettingsView: View {
         )
 
         Toggle(
-          "切歌时翻转封面",
+          "切歌时柔和虚化封面",
           isOn: binding(
-            get: { preferences.showsArtworkFlip },
-            set: preferences.setShowsArtworkFlip
+            get: { preferences.usesSoftArtworkTransition },
+            set: preferences.setUsesSoftArtworkTransition
           )
         )
 
@@ -293,7 +293,7 @@ private struct MediaSettingsPreview: View {
     )
     return MediaSurfacePayload(
       sessionID: "media-settings-preview",
-      contentRevision: preferences.showsArtworkFlip ? 2 : 1,
+      contentRevision: preferences.usesSoftArtworkTransition ? 2 : 1,
       isExpanded: false,
       areControlsEnabled: true,
       session: session,

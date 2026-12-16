@@ -505,6 +505,47 @@ final class MediaSurfacePresentationTests: XCTestCase {
     XCTAssertEqual(metrics.bottomInset, 22, accuracy: 0.001)
   }
 
+  func testBrowserPlaybackRefreshDoesNotFlipTheSameArtwork() {
+    let artwork = Data([1, 2, 3])
+    func video(revision: UInt64, duration: TimeInterval) -> MediaSurfacePresentation {
+      MediaSurfacePresentation(
+        payload: payload(
+          contentRevision: revision, artworkRevision: 1,
+          duration: duration, progress: duration - 9,
+          sourceBundleIdentifier: "com.google.Chrome", title: "Live video",
+          artworkData: artwork))
+    }
+
+    let first = video(revision: 1, duration: 5188)
+    let refreshed = video(revision: 2, duration: 5190)
+    XCTAssertEqual(first.artworkTransitionIdentity, refreshed.artworkTransitionIdentity)
+    XCTAssertEqual(refreshed.contentRevision, 2)
+  }
+
+  func testChangingTracksWithSharedAlbumArtStillTransitionsTheCover() {
+    let artwork = Data([1, 2, 3])
+    let first = MediaSurfacePresentation(
+      payload: payload(contentRevision: 1, artworkRevision: 1, title: "One", artworkData: artwork))
+    let next = MediaSurfacePresentation(
+      payload: payload(contentRevision: 2, artworkRevision: 1, title: "Two", artworkData: artwork))
+
+    XCTAssertNotEqual(first.artworkTransitionIdentity, next.artworkTransitionIdentity)
+  }
+
+  func testSoftFocusUsesTheCompactPreviewRadiusAndRespectsReducedMotion() {
+    let motion = MediaArtworkMotion(enabled: true, reduceMotion: false)
+    XCTAssertEqual(motion.duration, 0.28)
+    XCTAssertEqual(motion.midpointBlur(size: 20), 1.7, accuracy: 0.001)
+
+    for fallback in [
+      MediaArtworkMotion(enabled: true, reduceMotion: true),
+      MediaArtworkMotion(enabled: false, reduceMotion: false),
+    ] {
+      XCTAssertEqual(fallback.duration, 0.12)
+      XCTAssertEqual(fallback.midpointBlur(size: 20), 0)
+    }
+  }
+
   func testArtworkTransitionIdentityTracksArtworkArrivingAfterMetadata() {
     let pendingArtwork = MediaSurfacePresentation(
       payload: payload(
@@ -593,7 +634,7 @@ final class MediaSurfacePresentationTests: XCTestCase {
       appearance: MediaSurfaceAppearance(
         artworkTreatment: .artwork,
         showsWaveform: true,
-        showsArtworkFlip: false,
+        usesSoftArtworkTransition: false,
         showsMediaTitleExtras: showsMediaTitleExtras,
         secondaryAction: secondaryAction,
         backgroundOpacity: 0.94
