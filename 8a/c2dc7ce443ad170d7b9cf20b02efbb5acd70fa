@@ -1,0 +1,57 @@
+Keep3/Overlay/IslandMotion.swift
+  s_1bfa050585d67f::t_3cdaeef6f9208d 54
+  s_1bfa050585d67f::t_c2b583af4fad90 53,55,60,62
+Keep3/App/Keep3App.swift
+  s_1bfa050585d67f::t_b70889334a5322 101-102
+  s_1bfa050585d67f::t_3b4aa0c09e9fa6 294,303-304,1252,1255,1800,1818,1837,2113,2127,2129,2132
+  s_1bfa050585d67f::t_4652448b452400 295-302,489,860,1717,1819,2135
+  s_1bfa050585d67f::t_0df3ff27c36a9b 30,291-293,859,861,914-915,1016-1018,1036,1131-1134,1251,1253-1254,1256-1261,1718-1720,1726,1789,1797-1799,1802,1817,1838,2029-2031,2101-2102,2104-2112,2114-2126,2130-2131,2133-2134,2136-2140
+Keep3/Overlay/TopSurfaceController.swift
+  s_1bfa050585d67f::t_3cdaeef6f9208d 62-67,187,242-243,397-398,436-441
+  s_1bfa050585d67f::t_27a26772b855af 261,289-298,300
+  s_1bfa050585d67f::t_b70889334a5322 61,77,84,92,145,153,155,209-210,244-245
+  s_1bfa050585d67f::t_1bdaac503881ff 172-175,186,374
+Keep3/Overlay/SurfaceGestureRecognizer.swift
+  s_1bfa050585d67f::t_3cdaeef6f9208d 33,42,46,196
+Keep3/Overlay/TopSurfacePanel.swift
+  s_1bfa050585d67f::t_3cdaeef6f9208d 66-71,91,109,114,119,130,161,174-175,212-213,254,324,400-427,449-450,468-469,472,511,518,625-629,634-640,646,731,741-743,773-778,818-819,844,866-871,1013-1015,1061,1101
+  s_1bfa050585d67f::t_27a26772b855af 622-623
+  s_1bfa050585d67f::t_a6e6912ce87aae 522
+Keep3Tests/Overlay/ApplicationSurfaceTests.swift
+  s_1bfa050585d67f::t_27a26772b855af 18-26,426-560
+  s_1bfa050585d67f::t_211878ed7d4eb6 561
+Keep3/Overlay/IslandPresentation.swift
+  s_1bfa050585d67f::t_d24b0d7f05fa03 216,218-219,224,230,241,249-253
+Keep3/Overlay/ApplicationSurface.swift
+  s_1bfa050585d67f::t_90cc0b6959b1a6 65-66
+  s_1bfa050585d67f::t_27a26772b855af 4-19,41-64,67-155
+Keep3/Features/Settings/IslandGuideView.swift
+  s_1bfa050585d67f::t_27a26772b855af 288
+docs/keep3-island.md
+  s_1bfa050585d67f::t_27a26772b855af 53,56-59
+  s_1bfa050585d67f::t_4d7057fc4346bf 52,54
+  s_1bfa050585d67f::t_e49966543b4cbd 55
+  s_1bfa050585d67f::t_8b827fe1d270c0 16,60-62
+Keep3/Features/Settings/SettingsSidebarView.swift
+  s_1bfa050585d67f::t_fb7f02d63fbe69 6,23,40
+Keep3/Features/Settings/SettingsView.swift
+  s_1bfa050585d67f::t_5c5a2e1b718c07 54-62,65-66
+Keep3Tests/Persistence/AppPreferencesTests.swift
+  s_1bfa050585d67f::t_54e3c179346e28 212,218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8ac2dc7ce443ad170d7b9cf20b02efbb5acd70fa",
+  "prompts": {},
+  "sessions": {
+    "s_1bfa050585d67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27784-1d6f-7ab3-b879-423e617d9b91",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}
