@@ -6,6 +6,17 @@ import XCTest
 final class CalendarSessionCoordinatorTests: XCTestCase {
   private let now = Date(timeIntervalSince1970: 2_000_000_000)
 
+  func testCalendarPreferencesDefaultToMonthAndRespectPreviousExplicitOff() throws {
+    let name = "CalendarFirst." + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    XCTAssertFalse(CalendarPreferences(defaults: defaults).isEnabled)
+    let island = IslandPreferences(defaults: defaults)
+    XCTAssertTrue(island.options.showMonth)
+    island.options.showMonth = false
+    XCTAssertFalse(IslandPreferences(defaults: defaults).options.showMonth)
+  }
+
   func testOngoingAndCalendarFiltersRunBeforeTheFiveEventLimit() async {
     let provider = CalendarFixtureProvider(status: .fullAccess)
     var options = IslandOptions()

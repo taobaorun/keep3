@@ -96,7 +96,7 @@ struct IslandOptions: Codable, Equatable, Sendable {
   var calendarPeekDuration = 4.0
   var calendarLeadMinutes = 15.0
   var showOngoing = true
-  var showMonth = false
+  var showMonth = true
   var calendarVisibility: [String: CalendarVisibility] = [:]
   var travelMinutes = 0.0
   var estimateTravel = false

@@ -18,6 +18,32 @@ final class CalendarAgendaTests: XCTestCase {
       source: .init(id: source, name: source, rgb: 0x66DECB, accountID: account))
   }
 
+  func testDefaultMonthOpensOnAnEmptyDayAndDoesNotStickAfterCollapse() async throws {
+    let provider = AgendaFixture()
+    let calendar = CalendarSessionCoordinator(provider: provider, now: { self.now })
+    calendar.setEnabled(true)
+    await settle()
+    let options = IslandOptions()
+    let navigation = SurfaceNavigationCoordinator { state in
+      calendar.presentAgenda(
+        state.selectedComponent == .calendar && state.level == .expanded,
+        showMonth: options.showMonth)
+    }
+    navigation.setAvailability(true, for: .priorities)
+    navigation.setAvailability(calendar.state.isComponentAvailable, for: .calendar)
+    XCTAssertTrue(calendar.compactEvents.isEmpty)
+    XCTAssertNil(calendar.agenda.month)
+    navigation.expand(cause: .pointer, preferMonth: options.showMonth && calendar.isAuthorized)
+    await settle()
+    let month = try XCTUnwrap(calendar.agenda.month)
+    XCTAssertTrue(month.calendar.isDate(month.selection, inSameDayAs: now))
+    XCTAssertTrue(calendar.agenda.dayEvents.isEmpty)
+    navigation.dismissExpansion()
+    XCTAssertNil(calendar.agenda.month)
+    XCTAssertEqual(navigation.state.selectedComponent, .priorities)
+    XCTAssertEqual(navigation.state.level, .compact)
+  }
+
   func testMonthReadsOnlyWhenExpandedAndKeepsCompleteSelectedDay() async throws {
     let provider = AgendaFixture()
     let calendar = Calendar.current

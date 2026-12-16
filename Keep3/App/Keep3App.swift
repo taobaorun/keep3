@@ -452,7 +452,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard calendarPreferences.isEnabled, isSurfaceAvailable, !isScreenLocked else { return }
     if calendarState.hasReadableContent {
       calendarSessionCoordinator.validateAccess()
-    } else if calendarState == .denied && calendarSessionCoordinator.isAuthorized {
+    } else if [.denied, .needsPermission, .restricted].contains(calendarState),
+      calendarSessionCoordinator.isAuthorized
+    {
       calendarSessionCoordinator.refresh()
     }
   }
@@ -1070,7 +1072,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.activateSurfaceForKeyboardNavigation()
       },
       onSurfaceNavigation: { [weak self] intent in
-        self?.surfaceNavigationCoordinator.apply(intent)
+        self?.applyNavigation(intent)
       },
       onDismiss: { [weak self] in
         self?.dismissSurfaceNavigation()
@@ -1163,7 +1165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private func activateSurfaceForKeyboardNavigation() {
     timeline.clear(notify: false)
-    surfaceNavigationCoordinator.setLevel(.expanded, cause: .pointer)
+    surfaceNavigationCoordinator.expand(cause: .keyboard, preferMonth: prefersMonthOnExpansion)
     topSurfaceController.beginKeyboardNavigation()
   }
 
@@ -1198,6 +1200,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isMediaActive: false
       )
     }
+  }
+
+  private var prefersMonthOnExpansion: Bool {
+    islandOptions.showMonth && (calendarState.hasReadableContent || calendarState == .loading)
+      && calendarSessionCoordinator.isAuthorized
+  }
+
+  private func applyNavigation(_ intent: SurfaceGestureIntent) {
+    surfaceNavigationCoordinator.apply(
+      intent, preferMonth: intent == .advanceDepth && prefersMonthOnExpansion)
   }
 
   private func handleSurfaceScroll(_ event: SurfaceScrollEvent) {
@@ -1250,7 +1262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     case .nextTrack:
       handleMediaAction(.next)
     case .advanceDepth, .retreatDepth, .previousComponent, .nextComponent:
-      surfaceNavigationCoordinator.apply(intent)
+      applyNavigation(intent)
     }
   }
 
@@ -1939,7 +1951,7 @@ extension AppDelegate {
     }
     guard !surfaceNavigationCoordinator.state.availableComponents.isEmpty else { return }
     timeline.cancelHover()
-    surfaceNavigationCoordinator.setLevel(.expanded, cause: .pointer)
+    surfaceNavigationCoordinator.expand(cause: .pointer, preferMonth: prefersMonthOnExpansion)
   }
 
   fileprivate func pointerChanged(_ inside: Bool) {
@@ -1983,7 +1995,8 @@ extension AppDelegate {
           self.surfaceNavigationCoordinator.state.isHovering,
           self.surfaceNavigationCoordinator.state.generation == generation
         else { return }
-        self.surfaceNavigationCoordinator.setLevel(.expanded, cause: .pointer)
+        self.surfaceNavigationCoordinator.expand(
+          cause: .pointer, preferMonth: self.prefersMonthOnExpansion)
       }
     }
   }
