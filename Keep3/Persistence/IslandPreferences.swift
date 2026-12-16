@@ -31,6 +31,7 @@ enum IslandHUDResponse: String, Codable, Sendable, CaseIterable {
 /// Only presentation preferences live here. Event contents, device names and player data
 /// stay in memory, and the existing priority document and media preferences are unchanged.
 struct IslandOptions: Codable, Equatable, Sendable {
+  var collectMenuBar = false
   var expandOnHover = false
   var hoverDelay = 0.35
   var haptics = true
@@ -198,6 +199,8 @@ extension Double {
 
 @MainActor
 final class IslandPreferences: ObservableObject {
+  private(set) lazy var menuBar = MenuBarStore(
+    defaults: defaults, preservingExisting: options.collectMenuBar)
   private static let key = "island.options.v1"
   private let defaults: UserDefaults
   var onChange: ((IslandOptions, IslandOptions) -> Void)?
