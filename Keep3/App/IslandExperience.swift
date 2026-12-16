@@ -1,6 +1,10 @@
 import AppIntents
 import SwiftUI
 
+extension Color {
+  static let mistBlue = Color(.sRGB, red: 169 / 255, green: 187 / 255, blue: 209 / 255)
+}
+
 /// The macOS Focus filter supplies this selection. Nothing is inferred from
 /// other applications or from private system preference files.
 enum IslandFocusProfile: String, AppEnum, CaseIterable, Codable, Sendable, Identifiable {
@@ -52,7 +56,7 @@ enum IslandFocusProfile: String, AppEnum, CaseIterable, Codable, Sendable, Ident
     switch self {
     case .other, .quiet: .indigo
     case .work, .driving: .cyan
-    case .sleep, .mindfulness: .mint
+    case .sleep, .mindfulness: .mistBlue
     case .reading, .important: .orange
     case .gaming, .personal: .purple
     case .fitness: .green

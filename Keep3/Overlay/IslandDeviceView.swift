@@ -253,8 +253,11 @@ struct IslandDeviceNotice: View {
   }
 
   private var status: some View {
-    Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(low ? Color.red : .mint)
-      .lineLimit(1).minimumScaleFactor(0.8)
+    let silver = Color(.sRGB, red: 194 / 255, green: 200 / 255, blue: 208 / 255)
+    return Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(
+      low ? .red : silver
+    )
+    .lineLimit(1).minimumScaleFactor(0.8)
   }
   private var title: some View {
     Text(verbatim: displayName).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
@@ -309,7 +312,8 @@ struct IslandGaugeView: View {
         LinearGradient(colors: [.cyan, .white], startPoint: .leading, endPoint: .trailing))
     case .gradient:
       AnyShapeStyle(
-        LinearGradient(colors: [.cyan, .mint, .yellow], startPoint: .leading, endPoint: .trailing))
+        LinearGradient(
+          colors: [.cyan, .mistBlue, .yellow], startPoint: .leading, endPoint: .trailing))
     }
   }
 
