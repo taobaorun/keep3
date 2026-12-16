@@ -123,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var currentMediaSnapshot: MediaSessionSnapshot?
   private var subscribedMediaSource: MediaPlaybackSource?
   private var browserFocusTask: Task<Void, Never>?
+  private var calendarOpenTask: Task<Void, Never>?
   private let mediaPauseTimer = MediaPauseTimer()
   private var mediaLifecycleGeneration: UInt64 = 0
   private var isMediaSubscriptionStarting = false
@@ -487,6 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     preferences.island.onChange = nil
     preferences.island.menuBar.stop()
+    calendarOpenTask?.cancel()
     preferences.island.onPreview = nil
     preferences.island.onPreviewDevice = nil
     preferences.island.onPreviewChime = nil
@@ -2147,22 +2149,28 @@ extension AppDelegate {
     if let event, !calendarSessionCoordinator.canOpen(event) || (join && event.endDate <= .now) {
       return
     }
-    let target = event?.startDate ?? calendarSessionCoordinator.agenda.month?.selection
+    let day = event == nil ? calendarSessionCoordinator.agenda.month?.selection : nil
+    let meeting = join ? event?.meeting : nil
+    guard !join || meeting != nil else { return }
+    calendarOpenTask?.cancel()
     topSurfaceController.performActionWithoutRestoringPreviousApplication {
-      self.surfaceNavigationCoordinator.dismissExpansion()
-      if join {
-        guard let meeting = event?.meeting else { return }
-        NSWorkspace.shared.open(meeting.url)
-      } else if let target,
-        let url = URL(
-          string:
-            "calshow:" + String(Int(target.timeIntervalSinceReferenceDate)))
-      {
-        if !NSWorkspace.shared.open(url) {
-          _ = self.mediaPlayerApplicationActivator.activate(bundleIdentifier: "com.apple.iCal")
+      calendarOpenTask = Task { @MainActor [weak self] in
+        guard let self, !Task.isCancelled, !self.isScreenLocked, self.isSurfaceAvailable,
+          self.calendarSessionCoordinator.validateAccess()
+        else { return }
+        if let event, !self.calendarSessionCoordinator.canOpen(event) { return }
+        if let meeting {
+          NSWorkspace.shared.open(meeting.url)
+        } else if !(await CalendarNavigation.open(event, selectedDay: day)) {
+          if !Task.isCancelled { NSSound.beep() }
+          return
         }
-      } else {
-        _ = self.mediaPlayerApplicationActivator.activate(bundleIdentifier: "com.apple.iCal")
+        if !Task.isCancelled,
+          self.surfaceNavigationCoordinator.state.selectedComponent == .calendar,
+          self.expandedChoice != .applications
+        {
+          self.surfaceNavigationCoordinator.dismissExpansion()
+        }
       }
     }
   }
@@ -2251,6 +2259,7 @@ extension AppDelegate {
 
   fileprivate func updateLock(_ locked: Bool) {
     if locked {
+      calendarOpenTask?.cancel()
       browserFocusTask?.cancel()
       mediaPauseTimer.cancel()
       lockMediaSource = approvedLockSource()

@@ -6,6 +6,10 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
   static let maximumIdentifierLength = 255
 
   let id: String
+  // EventKit's eventIdentifier remains the identity for links and deduplication.
+  // Calendar.app resolves a separate local item identifier and occurrence.
+  let calendarItemIdentifier: String?
+  let occurrenceDate: Date?
   let title: String
   let startDate: Date
   let endDate: Date
@@ -25,8 +29,12 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
     source: CalendarSource? = nil,
     meeting: MeetingLink? = nil,
     hasDestination: Bool = false,
-    destination: CalendarDestination? = nil
+    destination: CalendarDestination? = nil,
+    calendarItemIdentifier: String? = nil,
+    occurrenceDate: Date? = nil
   ) {
+    self.calendarItemIdentifier = calendarItemIdentifier
+    self.occurrenceDate = occurrenceDate
     if id.count > Self.maximumIdentifierLength {
       // Two identifiers can share a long prefix. Keep their occurrence keys distinct.
       let suffix = Data(SHA256.hash(data: Data(id.utf8))).base64EncodedString()

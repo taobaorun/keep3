@@ -21,7 +21,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>启用浏览器标签定位并点击播放封面时，Keep3 通过自动化比对标签标题，切换到唯一匹配的标签页。标题仅在本机临时使用。基础播放控制无需授权。</string>
+	<string>在系统日历中打开所选日期，或在启用浏览器标签定位后切换到正在播放的标签页。标签标题仅在本机临时比对，基础播放控制无需授权。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Keep3 在本机显示近期日程和你浏览的月份，识别会议链接，并按需复查你关联到重点的日程。仅启用路程估算后读取地图坐标。</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

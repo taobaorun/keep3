@@ -14,6 +14,8 @@ struct EventKitCalendarProjectionInput {
   var source: CalendarSource?
   var hasDestination: Bool = false
   var destination: CalendarDestination?
+  var calendarItemIdentifier: String?
+  var occurrenceDate: Date?
 }
 
 @MainActor
@@ -70,7 +72,9 @@ final class EventKitCalendarAdapter: CalendarEventProviding {
       source: input.source,
       meeting: input.meeting,
       hasDestination: input.hasDestination,
-      destination: input.destination
+      destination: input.destination,
+      calendarItemIdentifier: input.calendarItemIdentifier,
+      occurrenceDate: input.occurrenceDate
     )
   }
 }
@@ -154,10 +158,81 @@ private actor EventKitCalendarWorker {
           isCancelled: event.status == .canceled,
           meeting: meeting, source: source(calendar),
           hasDestination: !location.isEmpty && !location.contains("://"),
-          destination: destination
+          destination: destination,
+          calendarItemIdentifier: event.calendarItemIdentifier,
+          occurrenceDate: event.occurrenceDate
         )
       )
     }
     return Task.isCancelled ? [] : projected
+  }
+}
+
+/// macOS Calendar understands the dated ekEvent link. Never route event
+/// identifiers to another application's registered URL handler.
+enum CalendarNavigation {
+  static let bundleID = "com.apple.iCal"
+
+  static func link(to event: CalendarEvent) -> URL? {
+    guard let id = event.calendarItemIdentifier,
+      !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      id.utf8.count <= 2048, id != ".", id != "..",
+      id.rangeOfCharacter(from: .controlCharacters) == nil,
+      let token = id.addingPercentEncoding(
+        withAllowedCharacters:
+          CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~")))
+    else { return nil }
+    let date = event.occurrenceDate ?? event.startDate
+    guard date.timeIntervalSinceReferenceDate.isFinite else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+    let timestamp = formatter.string(from: date)
+    guard timestamp.utf8.count == 16 else { return nil }
+    return URL(string: "ical://ekevent/" + timestamp + "/" + token + "?method=show&options=more")
+  }
+
+  @MainActor
+  static func open(_ event: CalendarEvent?, selectedDay: Date?) async -> Bool {
+    guard let calendar = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+    else { return false }
+    let links = event.flatMap(link).map { [$0] } ?? []
+    let app = await WorkspaceNavigation.open(calendar, links: links) { running in
+      guard let date = event?.startDate ?? selectedDay,
+        date.timeIntervalSinceReferenceDate.isFinite,
+        running.bundleIdentifier == bundleID, !running.isTerminated
+      else { return }
+      // Only an explicit "open this day" may ask for Calendar automation.
+      // An event with no deep-link support quietly falls back to Calendar.
+      await showDay(date, pid: running.processIdentifier, prompt: event == nil)
+    }
+    return app != nil
+  }
+
+  // Calendar's scripting dictionary defines "view calendar at <date>".
+  // Send a typed date, independent of locale, time zone formatting or shell quoting.
+  static let viewDay = ProviderAutomationTarget(
+    bundleIdentifier: bundleID, eventClass: 0x7772_6274, eventID: 0x6165_6339)  // wrbt / aec9
+  static let dateKeyword: AEKeyword = 0x7774_6474  // wtdt
+
+  static func dayRequest(_ date: Date, pid: pid_t) -> NSAppleEventDescriptor {
+    let request = NSAppleEventDescriptor(
+      eventClass: viewDay.eventClass, eventID: viewDay.eventID,
+      targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+      returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID)
+    )
+    request.setParam(NSAppleEventDescriptor(date: date), forKeyword: dateKeyword)
+    return request
+  }
+
+  private static func showDay(_ date: Date, pid: pid_t, prompt: Bool) async {
+    guard !Task.isCancelled,
+      SystemAutomationPermissionRequester.permission(for: viewDay, prompt: prompt) == .granted,
+      !Task.isCancelled,
+      NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundleID
+    else { return }
+    _ = try? dayRequest(date, pid: pid).sendEvent(options: [.neverInteract, .noReply], timeout: 1)
   }
 }
