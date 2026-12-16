@@ -62,3 +62,28 @@ jobs:
           -destination 'platform=macOS'
           -derivedDataPath .build/DerivedData
           CODE_SIGNING_ALLOWED=NO
+
+  macos-26-compatibility:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Test menu bar, external navigation and Chrome registration
+        run: >-
+          xcodebuild test
+          -project Keep3.xcodeproj
+          -scheme Keep3
+          -configuration Debug
+          -destination 'platform=macOS'
+          -derivedDataPath .build/DerivedData
+          -only-testing:Keep3Tests/ApplicationSurfaceTests
+          -only-testing:Keep3Tests/CalendarSessionCoordinatorTests
+          -only-testing:Keep3Tests/IslandExperienceTests
+          CODE_SIGNING_ALLOWED=NO
+
+      - name: Test the Chrome companion
+        run: node --test scripts/tests/playing-tab.test.mjs
