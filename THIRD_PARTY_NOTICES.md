@@ -4,6 +4,13 @@ Keep3's approved update implementation uses Sparkle 2.9.4. Sparkle and the
 components it incorporates are distributed under the notices below. Keep this
 file synchronized with `Package.resolved` before publishing a release.
 
+## Ice
+
+Keep3's implementation of offscreen menu bar item movement was informed by
+the event delivery technique in [Ice](https://github.com/jordanbaird/Ice/blob/main/Ice/MenuBar/MenuBarItems/MenuBarItemManager.swift)
+by Jordan Baird and contributors. Ice is licensed under the GNU General Public
+License v3.0. The license text is available in [LICENSE](LICENSE).
+
 ## Sparkle 2.9.4
 
 Copyright (c) 2006-2013 Andy Matuschak.
