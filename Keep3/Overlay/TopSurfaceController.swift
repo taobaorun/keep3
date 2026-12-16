@@ -58,6 +58,13 @@ final class TopSurfaceController {
     }
     return nil
   }
+  private let menuBar: MenuBarStore?
+  var showingApplications: Bool { panel?.rendered.content.isApplications == true }
+
+  func pageApplications(_ direction: TopSurfaceBrowseDirection) {
+    guard let panel, panel.rendered.content.isApplications else { return }
+    menuBar?.pageApplications(direction, width: panel.activeSurfaceFrame.width)
+  }
   private var localMonitor: Any?
   private var monitor: Any?
   private weak var edgeOwner: TopSurfacePanel?
@@ -67,12 +74,14 @@ final class TopSurfaceController {
 
   init(
     actions: TopSurfaceActions = .init(),
+    menuBar: MenuBarStore? = nil,
     captureApplicationRestoration:
       @escaping () -> TopSurfaceApplicationRestoration? = {
         TopSurfaceApplicationRestoration.captureFrontmostApplication()
       }
   ) {
     self.actions = actions
+    self.menuBar = menuBar
     self.captureApplicationRestoration = captureApplicationRestoration
   }
 
@@ -80,7 +89,7 @@ final class TopSurfaceController {
     guard let panel, panel.isVisible else {
       return nil
     }
-    return panel.convertToScreen(panel.rendered.layout.surfaceFrameInPanel)
+    return panel.convertToScreen(panel.activeSurfaceFrame)
   }
 
   var isKeyboardNavigationActive: Bool {
@@ -133,6 +142,7 @@ final class TopSurfaceController {
       return
     }
 
+    menuBar?.setSurfaceAvailable(true)
     let primaryID = displays.first(where: { $0.value === panel })?.key ?? screens.first?.id
     for screen in screens {
       let display = screen.descriptor.adjusted(options)
@@ -140,8 +150,9 @@ final class TopSurfaceController {
         screen.id == primaryID
         ? activeContent
         : activeContent.atRest(calendar: inactiveCalendar, showsFocusTitle: showsFocusTitle)
+      let focus = focusMetrics(display)
       var layout = content.layout(
-        on: display, focusMetrics: focusMetrics(display),
+        on: display, focusMetrics: focus,
         keyboardNavigationActive: displays[screen.id]?.isKeyboardNavigationActive == true)
       if case .media(let media) = content, media.level == .expanded,
         options.showOutputSlider, render.outputLevel != nil
@@ -158,6 +169,10 @@ final class TopSurfaceController {
         layout = layout.fittingHeight(height, on: display.frame)
       }
       layout = layout.reservingMotionSpace(on: display)
+      if options.collectMenuBar, !content.isNotice {
+        layout = MenuBarGeometry.aligned(
+          layout, level: content.level, display: display, focus: focus)
+      }
       var displayTop = display.frame.maxY
       #if DEBUG
         // A fixture may share the desktop with the installed copy during XCUITest.
@@ -168,7 +183,8 @@ final class TopSurfaceController {
           displayTop -= 242
           layout = SurfaceLayout(
             panelFrame: layout.panelFrame.offsetBy(dx: 0, dy: -242),
-            surfaceFrameInPanel: layout.surfaceFrameInPanel, obstructionSize: layout.obstructionSize
+            surfaceFrameInPanel: layout.surfaceFrameInPanel,
+            obstructionSize: layout.obstructionSize
           )
         }
       #endif
@@ -190,7 +206,8 @@ final class TopSurfaceController {
           guard let self, let origin = self.displays[id], self.panel === origin else { return }
           self.actions.onScroll(event)
         }
-        window = TopSurfacePanel(layout: layout, content: content, actions: routed)
+        window = TopSurfacePanel(
+          layout: layout, content: content, actions: routed, menuBar: menuBar)
         displays[id] = window
         window.configure(render)
         window.onPointerActivity = { [weak self, weak window] in
@@ -222,6 +239,10 @@ final class TopSurfaceController {
       [weak self] event in
       guard let self else { return event }
       if event.type == .keyDown {
+        if event.keyCode == 53, self.showingApplications {
+          self.actions.onDismiss()
+          return nil
+        }
         // A pointer click never takes key status from the active editor. When
         // Keep3 is frontmost, Escape over its island still closes that island.
         guard !self.isKeyboardNavigationActive, self.panel?.rendered.content.level == .expanded,
@@ -237,6 +258,7 @@ final class TopSurfaceController {
         return event
       }
       let point = window.convertPoint(toScreen: event.locationInWindow)
+      if event.type == .leftMouseDown && self.dismissApplicationsIfOutside(point) { return event }
       if event.type == .leftMouseDown,
         let target = self.displays.values.first(where: {
           $0.isVisible && $0.containsTopEdge(point)
@@ -264,7 +286,18 @@ final class TopSurfaceController {
     }
   }
 
+  // A shortcut can open the grid while the pointer is outside the island.
+  // In that case there will be no mouseExited event to dismiss it.
+  private func dismissApplicationsIfOutside(_ point: CGPoint) -> Bool {
+    guard showingApplications, let panel, !panel.containsTopEdge(point),
+      !panel.rendered.layout.surfaceFrameInScreen.contains(point)
+    else { return false }
+    actions.onDismiss()
+    return true
+  }
+
   private func handleGlobal(_ event: NSEvent, location: CGPoint) {
+    if event.type == .leftMouseDown && dismissApplicationsIfOutside(location) { return }
     if event.type == .leftMouseUp {
       edgeOwner?.handlePointerEvent(event, inScreen: location)
       edgeOwner = nil
@@ -338,6 +371,7 @@ final class TopSurfaceController {
   }
 
   func remove() {
+    menuBar?.setSurfaceAvailable(false)
     if let monitor {
       NSEvent.removeMonitor(monitor)
       self.monitor = nil
@@ -360,6 +394,8 @@ extension TopSurfacePanelContent {
   /// expanded controls, or calendars restricted to the expanded view.
   func atRest(calendar: CalendarSessionState, showsFocusTitle: Bool) -> Self {
     switch self {
+    case .applications(let source):
+      return source.atRest(calendar: calendar, showsFocusTitle: showsFocusTitle)
     case .focus(let item):
       return .focus(
         TopSurfaceContent(
@@ -397,6 +433,12 @@ extension TopSurfacePanelContent {
       keyboardNavigationActive: keyboardNavigationActive
     )
     switch self {
+    case .applications:
+      let layout = DisplayGeometry(descriptor: display, metrics: focusMetrics).layout(
+        level: .expanded)
+      return layout.fittingHeight(
+        ApplicationGridLayout.height(camera: layout.obstructionSize?.height ?? 0), on: display.frame
+      )
     case .pair:
       return DisplayGeometry(descriptor: display, metrics: focusMetrics).pairLayout()
     case .notice(let notice):

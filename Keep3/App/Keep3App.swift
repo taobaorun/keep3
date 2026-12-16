@@ -27,15 +27,7 @@ struct MediaPlayerApplicationActivator {
     else {
       return false
     }
-    let configuration = NSWorkspace.OpenConfiguration()
-    configuration.activates = true
-    configuration.createsNewApplicationInstance = false
-    NSWorkspace.shared.openApplication(
-      at: applicationURL,
-      configuration: configuration
-    ) { application, _ in
-      application?.activate(options: [.activateAllWindows])
-    }
+    ApplicationDestination.application(applicationURL).open()
     return true
   }
 }
@@ -106,7 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private let mediaPreferences = AppDelegate.makeMediaPreferences()
   private let calendarPreferences = AppDelegate.makeCalendarPreferences()
   private let launchAtLoginController = LaunchAtLoginController.live()
-  private lazy var topSurfaceController = TopSurfaceController(actions: surfaceActions)
+  private lazy var topSurfaceController = TopSurfaceController(
+    actions: surfaceActions, menuBar: liveSourcesEnabled ? preferences.island.menuBar : nil)
   private let mediaPlayerApplicationActivator =
     MediaPlayerApplicationActivator.live
   private let surfaceHapticFeedback = AppKitSurfaceHapticFeedback()
@@ -295,6 +288,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let backgroundLaunch = Self.isBackgroundLaunch(NSAppleEventManager.shared().currentAppleEvent)
     islandRender.preferences = islandOptions
     preferences.island.onChange = { [weak self] old, new in self?.applyIslandOptions(old, new) }
+    preferences.island.menuBar.shortcut.onPress = { [weak self] in
+      self?.selectExpanded(.applications)
+    }
+    if liveSourcesEnabled {
+      preferences.island.menuBar.onUnavailable = { [weak self] in
+        guard let self else { return }
+        if self.expandedChoice == .applications {
+          self.dismissSurfaceNavigation()
+        } else {
+          self.renderSelectedSurface()
+        }
+      }
+      preferences.island.menuBar.setActive(islandOptions.collectMenuBar)
+    }
     preferences.island.onPreview = { [weak self] notice in
       guard let self, self.isSurfaceAvailable, !self.isScreenLocked else { return }
       self.topSurfaceController.endKeyboardNavigation()
@@ -479,6 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     preferences.island.onChange = nil
+    preferences.island.menuBar.stop()
     preferences.island.onPreview = nil
     preferences.island.onPreviewDevice = nil
     preferences.island.onPreviewChime = nil
@@ -848,7 +856,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private func handleNavigationState(_ state: SurfaceNavigationState) {
     updateMediaPauseTimer()
-    if state.level != .expanded || expandedChoice?.owner != state.selectedComponent {
+    if state.level != .expanded
+      || (expandedChoice != .applications && expandedChoice?.owner != state.selectedComponent)
+    {
       expandedChoice = nil
     }
     if state.level == .expanded { timeline.cancelHover() }
@@ -901,7 +911,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     calendarSessionCoordinator.presentAgenda(
       isSurfaceAvailable && !isScreenLocked && !lockPresenter.isPreviewing
         && navigation.isPresented && navigation.selectedComponent == .calendar
-        && navigation.effectiveLevel == .expanded && timeline.notice == nil,
+        && navigation.effectiveLevel == .expanded && timeline.notice == nil
+        && expandedChoice != .applications,
       showMonth: islandOptions.showMonth)
     guard isSurfaceAvailable, !isScreenLocked, !lockPresenter.isPreviewing, navigation.isPresented
     else {
@@ -1002,6 +1013,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ? (sourceMediaPayload?.session?.capabilities ?? []) : []
     let permits = Set(
       SurfaceGestureIntent.allCases.filter { intent in
+        if expandedChoice == .applications && (intent == .previousItem || intent == .nextItem) {
+          return true
+        }
         if (intent == .previousItem || intent == .nextItem) && state.items.count < 2 {
           return false
         }
@@ -1019,7 +1033,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           navigation.selectedComponent == .media
           ? sourceMediaPayload?.sessionID : nil,
         interactionFrameInScreen: interactionFrame,
-        permitted: permits, swipeUpCloses: true
+        permitted: permits, swipeUpCloses: true, applications: expandedChoice == .applications
       )
     )
     topSurfaceController.showTravel(surfaceGestureRecognizer.travel)
@@ -1114,6 +1128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           revalidate: { self.availableMediaSnapshot.map { identity.matches($0) } == true })
       },
       onCycle: { [weak self] in self?.cycleExpanded(.next) },
+      onApplicationPage: { [weak self] direction in
+        self?.topSurfaceController.pageApplications(direction)
+      },
+      onOpenApplication: { [weak self] icon in self?.openApplication(icon) },
       onTopEdge: { [weak self] in self?.openFromTopEdge() },
       onSelectExpanded: { [weak self] choice in self?.selectExpanded(choice) },
       onOpenCalendar: { [weak self] event in self?.openCalendar(event, join: false) },
@@ -1228,6 +1246,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       performSurfaceGestureFeedback(for: feedbackIntent)
     }
     guard let intent = recognition.committedIntent else {
+      return
+    }
+    if expandedChoice == .applications {
+      switch intent {
+      case .previousItem, .nextItem:
+        topSurfaceController.pageApplications(intent == .previousItem ? .previous : .next)
+      case .previousComponent, .nextComponent:
+        cycleExpanded(intent == .previousComponent ? .previous : .next)
+      case .retreatDepth: dismissSurfaceNavigation(fromSwipe: true)
+      default: break
+      }
       return
     }
     if event.source == .trackpad {
@@ -1685,12 +1714,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @MainActor
 extension AppDelegate {
+  private var applicationsAvailable: Bool {
+    islandOptions.collectMenuBar && preferences.island.menuBar.mode != .unavailable
+  }
+
   fileprivate var expandedChoices: [ExpandedSurfaceChoice] {
     ExpandedSurfaceChoice.choices(
       available: surfaceNavigationCoordinator.state.availableComponents,
       pairing: islandOptions.pairing,
       calendarAuthorized: calendarSessionCoordinator.isAuthorized
-        && calendarState.hasReadableContent)
+        && calendarState.hasReadableContent, applicationsEnabled: applicationsAvailable)
   }
 
   fileprivate var currentExpandedChoice: ExpandedSurfaceChoice {
@@ -1753,6 +1786,7 @@ extension AppDelegate {
     contentClass: FocusExpandedContentClass = .supportingContent
   ) {
     var frameOptions = islandRender
+    frameOptions.preferences.collectMenuBar = applicationsAvailable
     if case .notice(let notice) = content {
       if let name = notice.deviceName {
         frameOptions.device = deviceExample ?? systemState.devices.first(where: { $0.name == name })
@@ -1760,8 +1794,12 @@ extension AppDelegate {
         if deviceExample == nil, name != systemState.output?.name { frameOptions.outputKind = nil }
       }
     }
+    let presented: TopSurfacePanelContent =
+      expandedChoice == .applications && content.level == .expanded && !content.isNotice
+        && applicationsAvailable
+      ? .applications(returningTo: content) : content
     topSurfaceController.showOnDisplays(
-      content, render: frameOptions, visibility: islandVisibility,
+      presented, render: frameOptions, visibility: islandVisibility,
       inactiveCalendar: compactCalendarState, showsFocusTitle: preferences.showsFocusTitle,
       focusMetrics: { preferences.focusMetrics(on: $0, contentClass: contentClass) })
     if liveSourcesEnabled {
@@ -1776,6 +1814,9 @@ extension AppDelegate {
   }
 
   fileprivate func applyIslandOptions(_ old: IslandOptions, _ new: IslandOptions) {
+    if liveSourcesEnabled && old.collectMenuBar != new.collectMenuBar {
+      preferences.island.menuBar.setActive(new.collectMenuBar)
+    }
     if lockPresenter.isPreviewing, new.changedOnlyLockPosition(from: old) {
       lockPresenter.repositionPreview(new)
     } else if new.lockPresentationChanged(from: old) {
@@ -1793,7 +1834,8 @@ extension AppDelegate {
       timeline.cancelHover()
       hoveredWing = false
     }
-    if old.pairing != new.pairing { expandedChoice = nil }
+    if !new.collectMenuBar && expandedChoice == .applications { dismissSurfaceNavigation() }
+    if old.pairing != new.pairing && expandedChoice != .applications { expandedChoice = nil }
     let policy = CalendarReadPolicy(options: new)
     if CalendarReadPolicy(options: old) != policy {
       timeline.cancelDeferredMeeting()
@@ -1984,7 +2026,9 @@ extension AppDelegate {
       return
     }
     let collapse =
-      surfaceNavigationCoordinator.userExpanded && !topSurfaceController.isKeyboardNavigationActive
+      expandedChoice == .applications
+      || (surfaceNavigationCoordinator.userExpanded
+        && !topSurfaceController.isKeyboardNavigationActive)
     surfaceNavigationCoordinator.setHovering(inside, collapseExpansion: collapse)
     guard inside, surfaceNavigationCoordinator.state.level != .expanded else { return }
     if shouldGiveFeedback() { surfaceHapticFeedback.performNavigationGesture() }
@@ -2054,10 +2098,46 @@ extension AppDelegate {
   }
 
   fileprivate func selectExpanded(_ choice: ExpandedSurfaceChoice) {
-    guard expandedChoices.contains(choice), surfaceNavigationCoordinator.state.level == .expanded
+    guard expandedChoices.contains(choice), isSurfaceAvailable, !isScreenLocked,
+      !lockPresenter.isPreviewing, timeline.notice == nil
     else { return }
+    if choice == .applications {
+      if expandedChoice == .applications {
+        dismissSurfaceNavigation()
+        return
+      }
+      guard topSurfaceController.visibleInteractionFrameInScreen != nil else { return }
+      timeline.cancelHover()
+      hoveredWing = false
+      hoverExit?.cancel()
+      surfaceGestureRecognizer.cancel()
+      topSurfaceController.showTravel(.zero)
+      preferences.island.menuBar.beginApplications()
+      expandedChoice = .applications
+      // Preserve the selected source and its automatic/manual selection history.
+      if surfaceNavigationCoordinator.state.level == .expanded {
+        renderSelectedSurface()
+      } else {
+        surfaceNavigationCoordinator.setLevel(.expanded, cause: .pointer)
+      }
+      return
+    }
+    guard let owner = choice.owner, surfaceNavigationCoordinator.state.level == .expanded else {
+      return
+    }
     expandedChoice = choice
-    surfaceNavigationCoordinator.select(choice.owner)
+    surfaceNavigationCoordinator.select(owner)
+  }
+
+  private func openApplication(_ icon: MenuBarIcon) {
+    guard expandedChoice == .applications, isSurfaceAvailable, !isScreenLocked,
+      !lockPresenter.isPreviewing, islandOptions.collectMenuBar,
+      let target = preferences.island.menuBar.destination(for: icon)
+    else { return }
+    topSurfaceController.performActionWithoutRestoringPreviousApplication {
+      self.dismissSurfaceNavigation()
+      target.open()
+    }
   }
 
   fileprivate func openCalendar(_ event: CalendarEvent?, join: Bool) {

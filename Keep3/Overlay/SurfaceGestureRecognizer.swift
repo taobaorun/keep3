@@ -30,6 +30,7 @@ struct SurfaceGestureContext: Equatable, Sendable {
   let interactionFrameInScreen: CGRect
   let permitted: Set<SurfaceGestureIntent>
   let swipeUpCloses: Bool
+  let applications: Bool
 
   init(
     component: SurfaceComponentID,
@@ -38,10 +39,11 @@ struct SurfaceGestureContext: Equatable, Sendable {
     mediaSessionID: String? = nil,
     interactionFrameInScreen: CGRect = .infinite,
     permitted: Set<SurfaceGestureIntent> = Set(SurfaceGestureIntent.allCases),
-    swipeUpCloses: Bool = false
+    swipeUpCloses: Bool = false, applications: Bool = false
   ) {
     self.permitted = permitted
     self.swipeUpCloses = swipeUpCloses
+    self.applications = applications
     self.component = component
     self.level = level
     self.generation = generation
@@ -191,7 +193,7 @@ struct SurfaceGestureRecognizer {
 
     let candidate: SurfaceGestureIntent?
     if horizontal {
-      if context.component == .priorities, context.level == .expanded {
+      if context.applications || (context.component == .priorities && context.level == .expanded) {
         candidate = delta < 0 ? .previousItem : .nextItem
       } else if context.component == .media, context.mediaSessionID != nil {
         candidate = delta < 0 ? .previousTrack : .nextTrack
