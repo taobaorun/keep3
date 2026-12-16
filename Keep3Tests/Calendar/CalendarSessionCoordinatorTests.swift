@@ -7,6 +7,35 @@ import XCTest
 final class CalendarSessionCoordinatorTests: XCTestCase {
   private let now = Date(timeIntervalSince1970: 2_000_000_000)
 
+  func testSystemCalendarLinkUsesLocalItemAndOccurrenceButKeepsFocusLinkIdentity() throws {
+    let original = Date(timeIntervalSince1970: 0)
+    let event = try XCTUnwrap(
+      EventKitCalendarAdapter.project(
+        .init(
+          identifier: "event:linked", title: "fixture", startDate: now,
+          endDate: now.addingTimeInterval(3600), isAllDay: false, isCancelled: false,
+          calendarItemIdentifier: "native-id", occurrenceDate: original)))
+    XCTAssertEqual(event.id, "event:linked")
+    XCTAssertEqual(event.occurrence.id, "event:linked")
+    let url = try XCTUnwrap(CalendarNavigation.link(to: event))
+    XCTAssertEqual(
+      url.absoluteString, "ical://ekevent/19700101T000000Z/native-id?method=show&options=more")
+  }
+
+  func testHostAdvertisesCalendarEventSupportWhenAvailable() throws {
+    let workspace = NSWorkspace.shared
+    guard let app = workspace.urlForApplication(withBundleIdentifier: CalendarNavigation.bundleID)
+    else { throw XCTSkip("Calendar is unavailable on this host.") }
+    let event = CalendarEvent(
+      id: "fixture", title: "fixture", startDate: now, endDate: now,
+      isAllDay: false, calendarItemIdentifier: "fixture")
+    let url = try XCTUnwrap(CalendarNavigation.link(to: event))
+    guard workspace.urlsForApplications(toOpen: url).contains(app) else {
+      throw XCTSkip("This host only supports the Calendar application fallback.")
+    }
+    XCTAssertEqual(Bundle(url: app)?.bundleIdentifier, CalendarNavigation.bundleID)
+  }
+
   func testSystemSettingsHostAcceptsTheAvailablePrimaryRoutes() async throws {
     let workspace = NSWorkspace.shared
     let app = try XCTUnwrap(
@@ -16,6 +45,32 @@ final class CalendarSessionCoordinatorTests: XCTestCase {
       guard let primary = routes.first else { continue }
       XCTAssertTrue(workspace.urlsForApplications(toOpen: primary).contains(app), pane.rawValue)
     }
+  }
+
+  func testUnavailableCalendarHandlerOrRejectedLinkOpensOnlyTheApplication() async throws {
+    let link = try XCTUnwrap(URL(string: "ical://ekevent/fixture"))
+    for available in [false, true] {
+      var attempts: [URL?] = []
+      let result = await WorkspaceNavigation.dispatch(
+        [link], accepts: { _ in available },
+        send: { url in
+          attempts.append(url)
+          if url != nil { throw CocoaError(.fileReadUnknown) }
+          return true
+        })
+      XCTAssertEqual(result, true)
+      XCTAssertEqual(attempts, available ? [link, nil] : [nil])
+    }
+    var attempts: [URL?] = []
+    let result = await WorkspaceNavigation.dispatch(
+      [link], accepts: { _ in true },
+      send: { url in
+        attempts.append(url)
+        return true
+      })
+    XCTAssertEqual(attempts, [link])
+    XCTAssertEqual(result, true)
+    XCTAssertFalse(WorkspaceNavigation.configuration().promptsUserIfNeeded)
   }
 
   func testSettingsFallbackStopsAfterFirstAcceptedDestination() async {
@@ -37,6 +92,40 @@ final class CalendarSessionCoordinatorTests: XCTestCase {
         throw CocoaError(.fileNoSuchFile)
       })
     XCTAssertNil(failed)
+  }
+
+  func testDayCommandCarriesTheSelectedDateWithoutCreatingAnEvent() {
+    let command = CalendarNavigation.dayRequest(now, pid: getpid())
+    XCTAssertEqual(command.eventClass, 0x7772_6274)
+    XCTAssertEqual(command.eventID, 0x6165_6339)
+    XCTAssertEqual(
+      command.paramDescriptor(forKeyword: CalendarNavigation.dateKeyword)?.dateValue, now)
+    XCTAssertNil(command.paramDescriptor(forKeyword: keyDirectObject))
+  }
+
+  func testCalendarLinkEncodesOnePathComponentAndUsesUTCForEveryOccurrence() throws {
+    func make(_ start: TimeInterval) -> CalendarEvent {
+      CalendarEvent(
+        id: "series:1", title: "fixture", startDate: Date(timeIntervalSince1970: start),
+        endDate: now, isAllDay: false, calendarItemIdentifier: "local/?#%")
+    }
+    let first = try XCTUnwrap(CalendarNavigation.link(to: make(0)))
+    let second = try XCTUnwrap(CalendarNavigation.link(to: make(86400)))
+    XCTAssertEqual(
+      first.absoluteString,
+      "ical://ekevent/19700101T000000Z/local%2F%3F%23%25?method=show&options=more")
+    XCTAssertEqual(
+      second.absoluteString,
+      "ical://ekevent/19700102T000000Z/local%2F%3F%23%25?method=show&options=more")
+  }
+
+  func testCalendarRejectsMissingAndInvalidIdentifiersWithoutUsingTheDisplayID() {
+    for id: String? in [nil, "", "  ", "..", "a\nb", String(repeating: "a", count: 2049)] {
+      let event = CalendarEvent(
+        id: "display-only", title: "fixture", startDate: now, endDate: now,
+        isAllDay: true, calendarItemIdentifier: id)
+      XCTAssertNil(CalendarNavigation.link(to: event))
+    }
   }
 
   func testCalendarPreferencesDefaultToMonthAndRespectPreviousExplicitOff() throws {
