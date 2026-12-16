@@ -12,7 +12,7 @@ struct IslandNoticeView: View {
 
   private var tint: Color {
     switch notice {
-    case .charging: .mint
+    case .charging: .mistBlue
     case .batteryLow, .accessoryLow: .red
     case .focus: render.focusProfile.color
     case .departure, .lowPower: .orange

@@ -219,7 +219,7 @@ private struct CalendarMonthGrid: View {
       ForEach(0..<min(marker.count, 3), id: \.self) { index in
         let color =
           options.useCalendarColor && !colors.isEmpty
-          ? Color.calendarRGB(colors[index % colors.count]) : .mint
+          ? Color.calendarRGB(colors[index % colors.count]) : .mistBlue
         Circle().fill(selected ? .black.opacity(0.72) : color)
           .frame(width: 3, height: 3)
       }
@@ -349,7 +349,7 @@ private struct CalendarAgendaRow: View {
   let onAction: (CalendarAgendaAction) -> Void
   @Environment(\.islandOptions) private var render
 
-  private var accent: Color { render.preferences.useCalendarColor ? event.color : .mint }
+  private var accent: Color { render.preferences.useCalendarColor ? event.color : .mistBlue }
   private var linked: UUID? { agenda.linked[event.occurrence] }
   private var muted: Bool { agenda.muted.contains(event.occurrence) }
 
@@ -369,7 +369,7 @@ private struct CalendarAgendaRow: View {
             if let priority = agenda.priorities.first(where: { $0.id == linked }) {
               Label(priority.title, systemImage: "link")
                 .font(.system(size: 10, weight: .medium)).lineLimit(1)
-                .foregroundStyle(.mint)
+                .foregroundStyle(Color.mistBlue)
                 .accessibilityLabel("关联重点，\(priority.title)")
             }
           }
@@ -385,7 +385,7 @@ private struct CalendarAgendaRow: View {
             Image(systemName: "video.fill")
               .font(.system(size: 11, weight: .medium))
               .frame(width: 30, height: 25)
-              .background(.mint.opacity(0.2), in: Capsule())
+              .background(Color.mistBlue.opacity(0.2), in: Capsule())
           }
           .help("加入 \(meeting.provider) 会议")
           .accessibilityLabel("加入会议，\(event.title)")
@@ -450,7 +450,7 @@ private struct CalendarAgendaRow: View {
         } label: {
           HStack(spacing: 6) {
             Image(systemName: linked == priority.id ? "checkmark.circle.fill" : "circle")
-              .foregroundStyle(.mint)
+              .foregroundStyle(Color.mistBlue)
             Text(priority.title).lineLimit(1)
             Spacer(minLength: 0)
           }

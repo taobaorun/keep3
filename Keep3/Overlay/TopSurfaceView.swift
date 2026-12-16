@@ -948,7 +948,7 @@ struct TopSurfaceView: View {
           if let meeting = content.linkedMeeting {
             Label(meeting.label, systemImage: "calendar")
               .font(.caption.weight(.medium))
-              .foregroundStyle(.mint)
+              .foregroundStyle(Color.mistBlue)
               .lineLimit(2)
               .accessibilityLabel("关联日程，\(meeting.label)")
               .accessibilityIdentifier("overlay.linkedMeeting")

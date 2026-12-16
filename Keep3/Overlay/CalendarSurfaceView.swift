@@ -293,7 +293,7 @@ struct CalendarSurfaceView: View {
     } label: {
       Image(systemName: "video.fill")
         .font(.system(size: 10, weight: .semibold)).padding(.horizontal, 7)
-        .frame(height: 21).background(.mint.opacity(0.22), in: Capsule())
+        .frame(height: 21).background(Color.mistBlue.opacity(0.22), in: Capsule())
     }
     .buttonStyle(SurfacePressButtonStyle())
     .help("加入" + (event.meeting?.provider ?? "") + "会议")
