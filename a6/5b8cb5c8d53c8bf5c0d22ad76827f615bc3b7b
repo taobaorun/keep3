@@ -1,0 +1,26 @@
+Keep3/App/Keep3App.swift
+  s_1bfa050585d67f::t_9ec7250aa7b838 2167-2168
+  s_1bfa050585d67f::t_2dc2661714bae6 2163-2166,2169-2171
+Keep3Tests/Calendar/CalendarSessionCoordinatorTests.swift
+  s_1bfa050585d67f::t_916fa67ad5eab3 79-83,85-89,91-95
+  s_1bfa050585d67f::t_90cc0b6959b1a6 76-78,84,90,96-98
+Keep3/App/ExternalNavigation.swift
+  s_1bfa050585d67f::t_90cc0b6959b1a6 118-125,127,136
+  s_1bfa050585d67f::t_e00b1a947088bb 117,126,128-135,137-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a65b8cb5c8d53c8bf5c0d22ad76827f615bc3b7b",
+  "prompts": {},
+  "sessions": {
+    "s_1bfa050585d67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27784-1d6f-7ab3-b879-423e617d9b91",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}
