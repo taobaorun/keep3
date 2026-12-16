@@ -1,0 +1,38 @@
+Keep3/Resources/Info.plist
+  s_1bfa050585d67f::t_9ec7250aa7b838 24
+Keep3/Calendar/EventKitCalendarAdapter.swift
+  s_1bfa050585d67f::t_90cc0b6959b1a6 203-204,217-218,224-225
+  s_1bfa050585d67f::t_9ec7250aa7b838 195,198-202,205-216,219-223,226-237
+  s_1bfa050585d67f::t_0f3abd62b49fcb 17-18,75-77,161-163,170-194,196-197,238
+Keep3/App/Keep3App.swift
+  s_1bfa050585d67f::t_9ec7250aa7b838 2158-2160,2165-2167,2169
+  s_1bfa050585d67f::t_90cc0b6959b1a6 2157,2163-2164
+  s_1bfa050585d67f::t_4652448b452400 126,491,2152-2155,2161-2162,2168,2171-2172
+  s_1bfa050585d67f::t_63cca9e695ff58 2170,2262
+Keep3Tests/Calendar/CalendarSessionCoordinatorTests.swift
+  s_1bfa050585d67f::t_0fb7e7a7a2818c 23-24,50-53,61-64,71-75,97-98,103,118,127
+  s_1bfa050585d67f::t_cc6d707996b20c 20,25-38
+  s_1bfa050585d67f::t_90cc0b6959b1a6 99-102
+  s_1bfa050585d67f::t_916fa67ad5eab3 54-60,65-70,104-105,107-108,113,116
+  s_1bfa050585d67f::t_2ca95750395e6f 10-19,21-22,106,109-112,114-115,117,119-126,128-130
+Keep3/Calendar/CalendarEvent.swift
+  s_1bfa050585d67f::t_34b30ef73e56c5 9-12,32-34,36-37
+docs/keep3-island.md
+  s_1bfa050585d67f::t_14fe1928d6f1ab 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "29013eb84c16519c505ed56feb2e0c3be1004191",
+  "prompts": {},
+  "sessions": {
+    "s_1bfa050585d67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27784-1d6f-7ab3-b879-423e617d9b91",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}
