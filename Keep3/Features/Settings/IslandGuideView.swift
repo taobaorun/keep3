@@ -276,30 +276,30 @@ struct IslandPermissionCenter: View {
     VStack(alignment: .leading, spacing: 18) {
       Text("只为要用的功能开启权限。查看此页不会弹出授权请求。").islandHint
       IslandGroup("系统访问", "checkmark.shield") {
-        row("日历", "读取你选中的日程。会议关联和日程内容只在本机处理。", statuses["calendar"], .calendar, "Privacy_Calendars")
+        row("日历", "读取你选中的日程。会议关联和日程内容只在本机处理。", statuses["calendar"], .calendar, .calendars)
         Divider()
-        row("蓝牙", "用于显示已连接耳机和可用电量。", statuses["bluetooth"], .devices, "Privacy_Bluetooth")
+        row("蓝牙", "用于显示已连接耳机和可用电量。", statuses["bluetooth"], .devices, .bluetoothPrivacy)
         Divider()
         row(
           "定位", "用于天气和日程出发估算。手动输入城市无需定位。", statuses["location"], .lockScreen,
-          "Privacy_LocationServices")
+          .location)
         Divider()
         row(
           "辅助功能", "仅接管音量和亮度调节键时需要。", statuses["accessibility"], .systemAlerts,
-          "Privacy_Accessibility")
+          .accessibility)
         Divider()
         row(
           "系统音频", "实时波形只分析当前播放器，不保存音频。",
           model.options.useLiveAudio ? model.audioStatus ?? "等待媒体播放" : "未启用", .media,
-          "Privacy_ScreenCapture")
+          .screenCapture)
       }
       IslandGroup("专注过滤条件", "moon.fill") {
         row(
           "专注模式", "在系统专注模式中关联 Keep3 并选择类型。", model.activeProfile?.title ?? "当前未生效", .systemAlerts,
-          "Focus")
+          .focus)
       }
       IslandGroup("自动化", "app.connected.to.app.below.fill") {
-        row("播放器与浏览器", "授权取决于目标应用。仅在使用对应操作时请求。", nil, .media, "Privacy_Automation")
+        row("播放器与浏览器", "授权取决于目标应用。仅在使用对应操作时请求。", nil, .media, .automation)
         automationStatus
       }
       Button("刷新状态", systemImage: "arrow.clockwise") { refresh() }.accessibilityIdentifier(
@@ -320,7 +320,7 @@ struct IslandPermissionCenter: View {
 
   private func row(
     _ name: String, _ detail: String, _ status: String?, _ category: SettingsCategory,
-    _ privacy: String
+    _ pane: SystemSettingsPane
   ) -> some View {
     VStack(alignment: .leading, spacing: 5) {
       HStack {
@@ -334,12 +334,7 @@ struct IslandPermissionCenter: View {
       HStack {
         Button("配置功能") { navigate(category) }
         Button("系统设置", systemImage: "arrow.up.right") {
-          let path =
-            privacy == "Focus"
-            ? "com.apple.Focus-Settings.extension" : "com.apple.preference.security?" + privacy
-          if let url = URL(string: "x-apple.systempreferences:" + path) {
-            NSWorkspace.shared.open(url)
-          }
+          pane.open()
         }
       }.controlSize(.small)
     }.accessibilityElement(children: .contain)

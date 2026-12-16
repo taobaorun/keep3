@@ -13,6 +13,7 @@
 		D12000000000000000000004 /* MarkdownExporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D11000000000000000000004 /* MarkdownExporterTests.swift */; };
 		D12000000000000000000001 /* ArchivedFocusItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D11000000000000000000001 /* ArchivedFocusItem.swift */; };
 		100000000000000000000001 /* Keep3App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* Keep3App.swift */; };
+		35D746D5EB10C919DC195215 /* ExternalNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12AE06996B3D9A296E03F49 /* ExternalNavigation.swift */; };
 		100000000000000000000002 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* RootView.swift */; };
 		100000000000000000000003 /* ProjectSmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* ProjectSmokeTests.swift */; };
 		100000000000000000000004 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 200000000000000000000006 /* XCTest.framework */; };
@@ -223,6 +224,7 @@
 		D11000000000000000000004 /* MarkdownExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownExporterTests.swift; sourceTree = "<group>"; };
 		D11000000000000000000001 /* ArchivedFocusItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchivedFocusItem.swift; sourceTree = "<group>"; };
 		200000000000000000000001 /* Keep3App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keep3App.swift; sourceTree = "<group>"; };
+		F12AE06996B3D9A296E03F49 /* ExternalNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalNavigation.swift; sourceTree = "<group>"; };
 		200000000000000000000002 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		200000000000000000000003 /* ProjectSmokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectSmokeTests.swift; sourceTree = "<group>"; };
 		200000000000000000000004 /* Keep3.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Keep3.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -500,6 +502,7 @@
 				7831FD8CBCD89E7E13B57B14 /* IslandChimes.swift */,
 				A331C669787B457F32C4390F /* IslandExperience.swift */,
 				200000000000000000000001 /* Keep3App.swift */,
+				F12AE06996B3D9A296E03F49 /* ExternalNavigation.swift */,
 				200000000000000000000037 /* LaunchAtLoginService.swift */,
 				200000000000000000000002 /* RootView.swift */,
 			);
@@ -996,6 +999,7 @@
 				D12000000000000000000003 /* MarkdownDocument.swift in Sources */,
 				D12000000000000000000001 /* ArchivedFocusItem.swift in Sources */,
 				100000000000000000000001 /* Keep3App.swift in Sources */,
+				35D746D5EB10C919DC195215 /* ExternalNavigation.swift in Sources */,
 				100000000000000000000002 /* RootView.swift in Sources */,
 				100000000000000000000006 /* DisplayGeometry.swift in Sources */,
 				100000000000000000000008 /* TopSurfacePanel.swift in Sources */,
