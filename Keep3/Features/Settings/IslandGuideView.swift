@@ -285,7 +285,7 @@ struct IslandPermissionCenter: View {
           .location)
         Divider()
         row(
-          "辅助功能", "仅接管音量和亮度调节键时需要。", statuses["accessibility"], .systemAlerts,
+          "辅助功能", "可选，用于接管音量和亮度键，以及调整菜单栏图标的位置。", statuses["accessibility"], .systemAlerts,
           .accessibility)
         Divider()
         row(

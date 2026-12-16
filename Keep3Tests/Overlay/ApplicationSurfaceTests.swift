@@ -15,6 +15,15 @@ final class ApplicationSurfaceTests: XCTestCase {
       visible: x >= 0, name: "sample", title: title)
   }
 
+  private var display: DisplayDescriptor {
+    let frame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    return DisplayDescriptor(
+      frame: frame, visibleFrame: CGRect(x: 0, y: 50, width: 1440, height: 818),
+      safeAreaInsets: .init(top: 32, left: 0, bottom: 0, right: 0),
+      auxiliaryTopLeftArea: CGRect(x: 0, y: 868, width: 630, height: 32),
+      auxiliaryTopRightArea: CGRect(x: 810, y: 868, width: 630, height: 32))
+  }
+
   func testDisabledOnUpgradeAndPersistsOnlyPreference() throws {
     let key = "ApplicationSurfaceTests.\(UUID())"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
@@ -412,6 +421,142 @@ final class ApplicationSurfaceTests: XCTestCase {
         XCTAssertEqual(grid.clamped(100), grid.pages - 1)
       }
     }
+  }
+
+  func testApplicationsOnlyJoinsExplicitExpansionAndReturnsToTheSource() {
+    let available: Set<SurfaceComponentID> = [.media, .calendar, .priorities]
+    let pages = ExpandedSurfaceChoice.choices(
+      available: available, pairing: .off, calendarAuthorized: true, applicationsEnabled: true)
+    XCTAssertEqual(pages, [.priorities, .player, .calendar, .applications])
+    XCTAssertEqual(ExpandedSurfaceChoice.calendar.neighbour(.next, in: pages), .applications)
+    XCTAssertEqual(ExpandedSurfaceChoice.applications.neighbour(.next, in: pages), .priorities)
+    XCTAssertNil(ExpandedSurfaceChoice.applications.owner)
+    for source in available {
+      XCTAssertEqual(
+        ExpandedSurfaceChoice.resolve(
+          selected: source, override: .applications, available: pages,
+          options: .init(), isPlaying: true, hasImminentEvent: false), .applications)
+      let regular = ExpandedSurfaceChoice.choices(
+        available: available, pairing: .off, calendarAuthorized: true)
+      XCTAssertNotEqual(
+        ExpandedSurfaceChoice.resolve(
+          selected: source, override: .applications, available: regular,
+          options: .init(), isPlaying: true, hasImminentEvent: false), .applications)
+    }
+    let onlyFocus = ExpandedSurfaceChoice.choices(
+      available: [.priorities], pairing: .off,
+      calendarAuthorized: false, applicationsEnabled: true)
+    XCTAssertEqual(onlyFocus, [.priorities, .applications])
+  }
+
+  func testApplicationsKeepDetailsWidthWithoutChangingCompactLayout() throws {
+    let focus = try FocusItem(title: "交付演示")
+    let flat = DisplayDescriptor(
+      frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080),
+      visibleFrame: CGRect(x: 1440, y: 50, width: 1920, height: 1006), safeAreaInsets: .zero,
+      auxiliaryTopLeftArea: nil, auxiliaryTopRightArea: nil)
+    for screen in [display, flat] {
+      let attached = screen.safeAreaInsets.top > 0
+      let metrics = SurfaceMetrics.focus(
+        compactWidth: attached ? 380 : 280,
+        contentClass: .supportingContent, attached: attached)
+      for expanded in [false, true] {
+        let activities: [TopSurfacePanelContent] = [
+          .focus(
+            TopSurfaceContent(
+              item: focus, position: 1, itemCount: 1, isCurrentFocus: true, isExpanded: expanded)),
+          .media(
+            .init(
+              sessionID: "m", contentRevision: 1, isExpanded: expanded, areControlsEnabled: true)),
+          .calendar(.init(state: .disabled, level: expanded ? .expanded : .compact, revision: 1)),
+        ]
+        for activity in activities {
+          let native = activity.layout(
+            on: screen, focusMetrics: metrics, keyboardNavigationActive: false
+          )
+          .reservingMotionSpace(on: screen)
+          let normal = MenuBarGeometry.aligned(
+            native, level: activity.level, display: screen, focus: metrics)
+          if !expanded { XCTAssertEqual(normal, native) }
+          if !expanded, case .media = activity {
+            XCTAssertEqual(normal.surfaceFrameInScreen.width, attached ? 268 : 310)
+          }
+          let apps = TopSurfacePanelContent.applications(returningTo: activity)
+          let layout = MenuBarGeometry.aligned(
+            apps.layout(on: screen, focusMetrics: metrics, keyboardNavigationActive: false)
+              .reservingMotionSpace(on: screen), level: .expanded, display: screen, focus: metrics)
+          XCTAssertEqual(layout.surfaceFrameInScreen.width, attached ? 380 : 310)
+          if expanded {
+            XCTAssertEqual(normal.surfaceFrameInScreen.width, layout.surfaceFrameInScreen.width)
+          }
+          XCTAssertEqual(layout.surfaceFrameInScreen.midX, screen.frame.midX)
+          XCTAssertEqual(
+            apps.atRest(calendar: .disabled, showsFocusTitle: true),
+            activity.atRest(calendar: .disabled, showsFocusTitle: true))
+        }
+      }
+    }
+  }
+
+  func testApplicationsHorizontalSwipeNeverSelectsATrackAndVerticalCycleStillWorks() {
+    var recognizer = SurfaceGestureRecognizer()
+    recognizer.updateContext(
+      .init(
+        component: .media, level: .expanded, generation: 1, mediaSessionID: "test",
+        swipeUpCloses: true, applications: true))
+    func swipe(_ x: CGFloat, _ y: CGFloat) -> SurfaceGestureIntent? {
+      _ = recognizer.handle(
+        .init(deltaX: x, deltaY: y, isPrecise: true, physicalPhase: .began, momentumPhase: .none))
+      return recognizer.handle(
+        .init(deltaX: 0, deltaY: 0, isPrecise: true, physicalPhase: .ended, momentumPhase: .none))
+    }
+    XCTAssertEqual(swipe(36, 0), .nextItem)
+    XCTAssertEqual(swipe(-36, 0), .previousItem)
+    XCTAssertEqual(swipe(0, 35), .nextComponent)
+    XCTAssertEqual(swipe(0, -35), .retreatDepth)
+    let store = MenuBarStore()
+    store.updateIcons((1...24).map { window(UInt32($0), 20, pid: pid_t(500000 + $0)) })
+    store.pageApplications(.next, width: 300)
+    XCTAssertEqual(store.applicationPage, 1)
+    store.pageApplications(.next, width: 300)
+    store.pageApplications(.next, width: 300)
+    XCTAssertEqual(store.applicationPage, 2)
+    store.beginApplications()
+    XCTAssertEqual(store.applicationPage, 0)
+  }
+
+  func testOptionClickIsScopedAndDoesNotStealStandardClicks() throws {
+    let layout = DisplayGeometry(descriptor: display, metrics: .media).layout(level: .compact)
+    let media = TopSurfacePanelContent.media(
+      .init(sessionID: "track", contentRevision: 1, isExpanded: false, areControlsEnabled: true))
+    var choices = [ExpandedSurfaceChoice]()
+    var top = 0
+    let panel = TopSurfacePanel(
+      layout: layout, content: media,
+      actions: .init(
+        onTopEdge: { top += 1 }, onSelectExpanded: { choices.append($0) }), menuBar: MenuBarStore())
+    defer { panel.retire() }
+    let point = CGPoint(
+      x: layout.surfaceFrameInScreen.midX, y: layout.surfaceFrameInScreen.maxY - 0.5)
+    func click(_ modifiers: NSEvent.ModifierFlags) throws {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try XCTUnwrap(
+          NSEvent.mouseEvent(
+            with: type, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+            pressure: 1))
+        XCTAssertTrue(panel.handlePointerEvent(event, inScreen: point))
+      }
+    }
+    try click(.option)
+    XCTAssertTrue(choices.isEmpty)
+    var options = IslandRenderOptions()
+    options.preferences.collectMenuBar = true
+    panel.configure(options)
+    try click([])
+    try click(.option)
+    XCTAssertEqual(choices, [.applications])
+    XCTAssertEqual(top, 2)
   }
 
   func testShortcutValidationAndLaunchTargets() throws {

@@ -50,13 +50,16 @@ struct IslandOutline: Shape {
   private(set) var shape: TopSurfaceShape
   private(set) var box: CGRect
 
-  init(layout: SurfaceLayout, content: TopSurfacePanelContent) {
+  init(
+    layout: SurfaceLayout, content: TopSurfacePanelContent, fixedWidth: Bool = false
+  ) {
     let expanded = content.level == .expanded
     shape = TopSurfaceShape(
       presentationStyle: layout.presentationStyle, isExpanded: expanded,
       isQuickPeek: content.hasPreview)
+    if fixedWidth && layout.presentationStyle.isAttached { shape.animatableData.first = 8 }
     let frame = layout.surfaceFrameInPanel
-    let extra = expanded ? shape.shoulder : 0
+    let extra = expanded && !fixedWidth ? shape.shoulder : 0
     box = CGRect(
       x: frame.minX - extra, y: layout.panelFrame.height - frame.maxY,
       width: frame.width + 2 * extra, height: frame.height)

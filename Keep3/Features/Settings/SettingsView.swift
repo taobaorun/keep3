@@ -51,8 +51,19 @@ struct SettingsView: View {
       generalSettings
     case .focusSurface:
       FocusSurfaceSettingsView(preferences: preferences, display: display)
+      Button {
+        selection = .menuBar
+      } label: {
+        HStack {
+          Label("菜单栏收纳", systemImage: "menubar.rectangle")
+          Spacer()
+          Image(systemName: "chevron.right").foregroundStyle(.secondary)
+        }.padding(8).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("settings.menuBar.open")
       rotationSettings
       IslandDisplaySettings(model: preferences.island)
+    case .menuBar:
+      MenuBarSettings(preferences: preferences.island, store: preferences.island.menuBar)
     case .interaction:
       interactionSettings
       IslandInteractionSettings(model: preferences.island)

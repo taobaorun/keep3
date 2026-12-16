@@ -213,19 +213,21 @@ final class IslandTimeline {
 }
 
 enum ExpandedSurfaceChoice: Equatable, Sendable {
-  case priorities, player, pair, calendar
+  case priorities, player, pair, calendar, applications
 
-  var owner: SurfaceComponentID {
+  // Applications is a temporary expanded page. It never becomes a resting activity.
+  var owner: SurfaceComponentID? {
     switch self {
     case .player, .pair: .media
     case .priorities: .priorities
     case .calendar: .calendar
+    case .applications: nil
     }
   }
 
   static func choices(
     available: Set<SurfaceComponentID>, pairing: IslandPairing,
-    calendarAuthorized: Bool
+    calendarAuthorized: Bool, applicationsEnabled: Bool = false
   ) -> [Self] {
     var result: [Self] = []
     if available.contains(.priorities) { result.append(.priorities) }
@@ -236,6 +238,7 @@ enum ExpandedSurfaceChoice: Equatable, Sendable {
       }
     }
     if available.contains(.calendar) { result.append(.calendar) }
+    if applicationsEnabled && !result.isEmpty { result.append(.applications) }
     return result
   }
 
@@ -243,7 +246,11 @@ enum ExpandedSurfaceChoice: Equatable, Sendable {
     selected: SurfaceComponentID, override: Self?, available: [Self],
     options: IslandOptions, isPlaying: Bool, hasImminentEvent: Bool
   ) -> Self {
-    if let override, override.owner == selected, available.contains(override) { return override }
+    if let override, override == .applications || override.owner == selected,
+      available.contains(override)
+    {
+      return override
+    }
     switch selected {
     case .priorities: return .priorities
     case .calendar: return .calendar
