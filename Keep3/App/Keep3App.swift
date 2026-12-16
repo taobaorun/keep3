@@ -2160,7 +2160,15 @@ extension AppDelegate {
         else { return }
         if let event, !self.calendarSessionCoordinator.canOpen(event) { return }
         if let meeting {
-          NSWorkspace.shared.open(meeting.url)
+          guard await WorkspaceNavigation.join(meeting) else {
+            if !Task.isCancelled, !self.isScreenLocked,
+              self.calendarSessionCoordinator.validateAccess(),
+              let event, self.calendarSessionCoordinator.canOpen(event)
+            {
+              WorkspaceNavigation.offerMeetingLink(meeting)
+            }
+            return
+          }
         } else if !(await CalendarNavigation.open(event, selectedDay: day)) {
           if !Task.isCancelled { NSSound.beep() }
           return

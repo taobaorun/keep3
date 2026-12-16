@@ -73,6 +73,29 @@ final class CalendarSessionCoordinatorTests: XCTestCase {
     XCTAssertFalse(WorkspaceNavigation.configuration().promptsUserIfNeeded)
   }
 
+  func testMeetingRequiresAHandlerAndSuccessfulDispatch() async throws {
+    let meeting = try XCTUnwrap(MeetingLink(URL(string: "https://meet.google.com/abc-defg-hij")))
+    let browser = URL(fileURLWithPath: "/Example.app")
+    let unavailable = await WorkspaceNavigation.join(
+      meeting, handler: { _ in nil },
+      launch: { _ in
+        XCTFail("A missing handler must never invoke Launch Services")
+      })
+    XCTAssertFalse(unavailable)
+    let rejected = await WorkspaceNavigation.join(
+      meeting, handler: { _ in browser },
+      launch: { _ in
+        throw CocoaError(.fileNoSuchFile)
+      })
+    XCTAssertFalse(rejected)
+    let accepted = await WorkspaceNavigation.join(
+      meeting, handler: { _ in browser },
+      launch: { url in
+        XCTAssertEqual(url, meeting.url)
+      })
+    XCTAssertTrue(accepted)
+  }
+
   func testSettingsFallbackStopsAfterFirstAcceptedDestination() async {
     let urls = SystemSettingsPane.accessibility.links(available: nil)
     var attempts: [URL?] = []
