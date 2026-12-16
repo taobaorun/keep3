@@ -178,12 +178,7 @@ struct IslandSystemSettings: View {
           if model.options.replaceSystemHUD && !model.handlesKeys {
             Text("需要在系统设置中允许辅助功能。当前仍由 macOS 处理按键。").islandHint
             Button("打开辅助功能隐私设置") {
-              if let url = URL(
-                string:
-                  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-              {
-                NSWorkspace.shared.open(url)
-              }
+              SystemSettingsPane.accessibility.open()
             }
           }
           Text("关闭接管时，macOS 仍会显示自己的提示。接管仅在设备支持且顶部可用时生效。").islandHint

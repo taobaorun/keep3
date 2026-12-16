@@ -146,14 +146,6 @@ struct CalendarSettingsView: View {
   }
 
   private func openSystemCalendarPrivacy() {
-    guard
-      let url = URL(
-        string:
-          "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
-      )
-    else {
-      return
-    }
-    NSWorkspace.shared.open(url)
+    SystemSettingsPane.calendars.open()
   }
 }

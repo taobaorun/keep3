@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import Keep3
@@ -5,6 +6,38 @@ import XCTest
 @MainActor
 final class CalendarSessionCoordinatorTests: XCTestCase {
   private let now = Date(timeIntervalSince1970: 2_000_000_000)
+
+  func testSystemSettingsHostAcceptsTheAvailablePrimaryRoutes() async throws {
+    let workspace = NSWorkspace.shared
+    let app = try XCTUnwrap(
+      workspace.urlForApplication(withBundleIdentifier: SystemSettingsPane.bundleID))
+    for pane in SystemSettingsPane.allCases {
+      let routes = await pane.installedLinks()
+      guard let primary = routes.first else { continue }
+      XCTAssertTrue(workspace.urlsForApplications(toOpen: primary).contains(app), pane.rawValue)
+    }
+  }
+
+  func testSettingsFallbackStopsAfterFirstAcceptedDestination() async {
+    let urls = SystemSettingsPane.accessibility.links(available: nil)
+    var attempts: [URL?] = []
+    let opened = await WorkspaceNavigation.dispatch(
+      urls, accepts: { _ in true },
+      send: { url in
+        attempts.append(url)
+        if attempts.count == 1 { throw CocoaError(.fileReadUnknown) }
+        return true
+      })
+    XCTAssertEqual(opened, true)
+    XCTAssertEqual(attempts, Array(urls.prefix(2)).map(Optional.some))
+    let failed: Bool? = await WorkspaceNavigation.dispatch(
+      [], accepts: { _ in false },
+      send: { url in
+        XCTAssertNil(url)
+        throw CocoaError(.fileNoSuchFile)
+      })
+    XCTAssertNil(failed)
+  }
 
   func testCalendarPreferencesDefaultToMonthAndRespectPreviousExplicitOff() throws {
     let name = "CalendarFirst." + UUID().uuidString
