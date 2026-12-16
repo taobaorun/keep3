@@ -90,24 +90,48 @@ struct PlayingTabRegistration {
     ]
   }
 
-  private var owned: Bool {
+  private var ownedManifest: [String: Any]? {
     guard let data = try? Data(contentsOf: manifest),
-      let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    else { return false }
-    return info["allowed_origins"] as? [String] == [PlayingTabBridge.origin]
-      && info["name"] as? String == PlayingTabBridge.host
+      let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      info["allowed_origins"] as? [String] == [PlayingTabBridge.origin],
+      info["name"] as? String == PlayingTabBridge.host,
+      info["type"] as? String == "stdio"
+    else { return nil }
+    return info
   }
 
-  var registered: Bool {
-    guard owned, let data = try? Data(contentsOf: manifest),
-      let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+  var registered: Bool { ownedManifest?["path"] as? String == executable.path }
+
+  // A missing registration is an opt-out. Never take the connection from
+  // another installed copy, or silently install or replace extension scripts.
+  @discardableResult
+  func repairMovedConnection() throws -> Bool {
+    let fm = FileManager.default
+    guard var info = ownedManifest, let old = info["path"] as? String,
+      old != executable.path, old.hasPrefix("/"),
+      old.hasSuffix(".app/Contents/MacOS/Keep3"),
+      !fm.fileExists(atPath: old),
+      !executable.pathComponents.contains("AppTranslocation"),
+      fm.isExecutableFile(atPath: executable.path),
+      fm.fileExists(atPath: folder.appendingPathComponent("manifest.json").path),
+      fm.fileExists(atPath: folder.appendingPathComponent("worker.js").path),
+      try manifest.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
     else { return false }
-    return info["path"] as? String == executable.path
+    info["path"] = executable.path
+    try JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
+      .write(to: manifest, options: .atomic)
+    return true
+  }
+
+  func restoreIfMoved() {
+    if (try? repairMovedConnection()) == true { PlayingTabBridge.disconnect() }
   }
 
   func install() throws {
     let fm = FileManager.default
-    if fm.fileExists(atPath: manifest.path) && !owned { throw CocoaError(.fileWriteFileExists) }
+    if fm.fileExists(atPath: manifest.path) && ownedManifest == nil {
+      throw CocoaError(.fileWriteFileExists)
+    }
     let files = try ["manifest.json", "worker.js"].map { name in
       (name, try Data(contentsOf: resources.appendingPathComponent(name)))
     }
@@ -124,7 +148,7 @@ struct PlayingTabRegistration {
   func remove() throws {
     let fm = FileManager.default
     if fm.fileExists(atPath: manifest.path) {
-      guard owned else { throw CocoaError(.fileWriteNoPermission) }
+      guard ownedManifest != nil else { throw CocoaError(.fileWriteNoPermission) }
       try fm.removeItem(at: manifest)
     }
     for file in ["manifest.json", "worker.js"] {

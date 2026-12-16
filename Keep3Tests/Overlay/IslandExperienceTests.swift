@@ -38,6 +38,41 @@ final class IslandExperienceTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: registration.manifest), Data("{}".utf8))
   }
 
+  func testMovingKeep3RepairsOnlyAnExistingOrphanedChromeRegistration() throws {
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: folder) }
+    let resources = try XCTUnwrap(Bundle.main.resourceURL?.appendingPathComponent("PlayingTab"))
+    let oldPath = folder.appendingPathComponent("Downloads/Keep3.app/Contents/MacOS/Keep3")
+    let original = PlayingTabRegistration(
+      support: folder, executable: oldPath, resources: resources)
+    let moved = PlayingTabRegistration(
+      support: folder,
+      executable: try XCTUnwrap(Bundle.main.executableURL), resources: resources)
+    XCTAssertFalse(try moved.repairMovedConnection())
+    try original.install()
+    try fm.createDirectory(
+      at: oldPath.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: oldPath)
+    XCTAssertFalse(try moved.repairMovedConnection())
+    try fm.removeItem(at: oldPath)
+    XCTAssertTrue(try moved.repairMovedConnection())
+    XCTAssertTrue(moved.registered)
+    XCTAssertFalse(original.registered)
+    XCTAssertFalse(try moved.repairMovedConnection())
+    try moved.remove()
+    XCTAssertFalse(try moved.repairMovedConnection())
+    XCTAssertFalse(fm.fileExists(atPath: moved.manifest.path))
+    try original.install()
+    let foreign = try Data(contentsOf: moved.manifest)
+    let replaced = Data(
+      String(decoding: foreign, as: UTF8.self)
+        .replacingOccurrences(of: PlayingTabBridge.host, with: "another.host").utf8)
+    try replaced.write(to: moved.manifest)
+    XCTAssertFalse(try moved.repairMovedConnection())
+    XCTAssertEqual(try Data(contentsOf: moved.manifest), replaced)
+  }
+
   func testCompanionWireIsLengthPrefixedAndContainsOnlyAnActionAndTimestamp() throws {
     XCTAssertFalse(PlayingTabBridge.isCompanion(["Keep3"]))
     XCTAssertFalse(PlayingTabBridge.isCompanion(["Keep3", "other"]))

@@ -302,6 +302,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
       }
       preferences.island.menuBar.setActive(islandOptions.collectMenuBar)
+      if mediaPreferences.focusesBrowserPlaybackTab {
+        PlayingTabRegistration.local?.restoreIfMoved()
+      }
     }
     preferences.island.onPreview = { [weak self] notice in
       guard let self, self.isSurfaceAvailable, !self.isScreenLocked else { return }
@@ -1377,10 +1380,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     browserFocusTask?.cancel()
     if bundleIdentifier == PlayingTabBridge.bundleIdentifier,
       snapshot.session.sourceBundleIdentifier == bundleIdentifier,
-      mediaPreferences.focusesBrowserPlaybackTab,
-      PlayingTabRegistration.local?.registered == true
+      mediaPreferences.focusesBrowserPlaybackTab, let companion = PlayingTabRegistration.local
     {
-      PlayingTabBridge.reveal()
+      if !companion.registered && liveSourcesEnabled { companion.restoreIfMoved() }
+      if companion.registered { PlayingTabBridge.reveal() }
     }
     guard
       let request = BrowserPlaybackRequest(
