@@ -1,0 +1,26 @@
+Keep3/App/Keep3App.swift
+  s_1bfa050585d67f::t_90cc0b6959b1a6 305-307
+  s_1bfa050585d67f::t_3b4aa0c09e9fa6 1383,1385-1386
+Keep3/Media/PlayingTabBridge.swift
+  s_1bfa050585d67f::t_90cc0b6959b1a6 132-134
+  s_1bfa050585d67f::t_3b4aa0c09e9fa6 93,95-100,103-118,120-127,151
+Keep3Tests/Overlay/IslandExperienceTests.swift
+  s_1bfa050585d67f::t_0fb7e7a7a2818c 41-46,51-53,56-67,71-75
+  s_1bfa050585d67f::t_90cc0b6959b1a6 47-50,54-55,68-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "24b131881dd0528a6c5442e89713dc4e3a71e641",
+  "prompts": {},
+  "sessions": {
+    "s_1bfa050585d67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27784-1d6f-7ab3-b879-423e617d9b91",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}
