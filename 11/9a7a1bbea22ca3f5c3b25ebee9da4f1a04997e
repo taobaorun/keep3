@@ -1,0 +1,44 @@
+Keep3Tests/Media/MediaPlaybackTests.swift
+  s_1bfa050585d67f::t_dce797978aa0d5 346-348,351-352,358,362-374,377-390
+  s_1bfa050585d67f::t_5e976e06657570 349-350,353-357,359-361,375-376
+Keep3/Overlay/TopSurfaceView.swift
+  s_1bfa050585d67f::t_67fb42754e571f 308-309,320
+Keep3/Overlay/IslandMotion.swift
+  s_1bfa050585d67f::t_67fb42754e571f 60-62
+Keep3/Overlay/MediaSurfaceView.swift
+  s_1bfa050585d67f::t_67fb42754e571f 703-705,854,894,1307-1316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "119a7a1bbea22ca3f5c3b25ebee9da4f1a04997e",
+  "prompts": {},
+  "sessions": {
+    "s_1bfa050585d67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27784-1d6f-7ab3-b879-423e617d9b91",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_128ac353b71c39": 43,
+    "t_2ddad0bfb711a0": 45,
+    "t_30f453fd135633": 45,
+    "t_31ad82e7c20d26": 40,
+    "t_3838dc400f499c": 45,
+    "t_48edc1b4066d3d": 45,
+    "t_5e976e06657570": 49,
+    "t_67fb42754e571f": 49,
+    "t_844a16cd0ba4b4": 40,
+    "t_909f27ec0189f0": 45,
+    "t_93af1e2cf2c97e": 40,
+    "t_bbf29dd2de91dd": 40,
+    "t_dce797978aa0d5": 49,
+    "t_ee966cb2626121": 40,
+    "t_f68fd0330f2d86": 45,
+    "t_fe59d1297b257f": 45
+  }
+}
