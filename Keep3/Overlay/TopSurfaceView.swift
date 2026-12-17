@@ -305,6 +305,8 @@ struct ExpandedSurfaceContentLayout: Equatable {
 }
 
 struct TopSurfaceShape: Shape {
+  static let compactShoulder: CGFloat = 8
+
   let presentationStyle: TopSurfacePresentationStyle
   private(set) var shoulder: CGFloat
   private(set) var radius: CGFloat
@@ -315,7 +317,7 @@ struct TopSurfaceShape: Shape {
   ) {
     self.presentationStyle = presentationStyle
     if presentationStyle.isAttached {
-      shoulder = isExpanded ? 20 : 8
+      shoulder = isExpanded ? 20 : Self.compactShoulder
       radius = isExpanded ? 35.5 : (isQuickPeek ? 19.5 : 11.5)
     } else {
       shoulder = 0
