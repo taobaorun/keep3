@@ -700,7 +700,9 @@ struct MediaSurfaceView: View {
         extensionDirection: presentation.trackChangeDirection
       )
       let frame = layout.artworkFrame
-      artworkView(artwork: artwork, size: 20, cornerRadius: 6)
+      let offset = DirectionalMediaNotchLayout.contentOffset(in: frame.size)
+      artworkView(artwork: artwork, size: DirectionalMediaNotchLayout.artworkSize, cornerRadius: 6)
+        .offset(offset)
         .frame(width: frame.width, height: frame.height)
         .clipped()
         .position(x: frame.midX, y: frame.midY)
@@ -849,6 +851,7 @@ struct MediaSurfaceView: View {
       presentation.primaryActions.contains(.togglePlayPause)
     let isEnabled = supportsPlayPause && presentation.areControlsEnabled
     let isNotched = style == .notchedCompact
+    let offset = isNotched ? DirectionalMediaNotchLayout.contentOffset(in: hitSize) : .zero
 
     return Button {
       onAction(.togglePlayPause)
@@ -888,6 +891,7 @@ struct MediaSurfaceView: View {
             ? 0 : 1
         )
       }
+      .offset(x: -offset.width, y: offset.height)
       .frame(width: hitSize.width, height: hitSize.height)
       .contentShape(Rectangle())
     }
@@ -1300,6 +1304,16 @@ struct MediaSurfaceView: View {
 }
 
 struct DirectionalMediaNotchLayout: Equatable {
+  static let artworkSize: CGFloat = 20
+
+  // Center the graphics between the curved shoulder and the camera, keeping
+  // the entire wing tappable. Lift both by one Retina pixel for the lower curve.
+  static func contentOffset(in wing: CGSize) -> CGSize {
+    let inset = min(TopSurfaceShape.compactShoulder, max(0, wing.width - artworkSize))
+    let lift = min(0.5, max(0, wing.height - artworkSize) / 2)
+    return CGSize(width: inset / 2, height: -lift)
+  }
+
   let surfaceSize: CGSize
   let obstructionSize: CGSize
   let baseWingWidth: CGFloat

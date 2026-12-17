@@ -57,7 +57,9 @@ struct IslandOutline: Shape {
     shape = TopSurfaceShape(
       presentationStyle: layout.presentationStyle, isExpanded: expanded,
       isQuickPeek: content.hasPreview)
-    if fixedWidth && layout.presentationStyle.isAttached { shape.animatableData.first = 8 }
+    if fixedWidth && layout.presentationStyle.isAttached {
+      shape.animatableData.first = TopSurfaceShape.compactShoulder
+    }
     let frame = layout.surfaceFrameInPanel
     let extra = expanded && !fixedWidth ? shape.shoulder : 0
     box = CGRect(

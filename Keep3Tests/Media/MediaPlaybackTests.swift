@@ -343,6 +343,51 @@ private actor PlaybackCommandRecorder: MediaCommandSending {
 
 @MainActor
 final class MediaPlaybackRenderingTests: XCTestCase {
+  func testCompactMediaCentersVisibleContentInsideTheNotchShoulders() throws {
+    let cover = ImageRenderer(content: Color.red.frame(width: 64, height: 64))
+    let png = try XCTUnwrap(
+      NSBitmapImageRep(cgImage: XCTUnwrap(cover.cgImage)).representation(
+        using: .png, properties: [:]))
+    let track = try XCTUnwrap(
+      MediaSession.normalize(
+        .init(
+          sessionID: "compact", sourceBundleIdentifier: "dev.keep3.example",
+          title: "Sample", artist: "Example", artworkData: png, artworkMIMEType: "image/png",
+          duration: 140, progress: 32,
+          capabilities: ["playPause"])))
+    let player = MediaSurfaceView(
+      payload: .init(
+        sessionID: track.sessionID, contentRevision: 1, isExpanded: false,
+        areControlsEnabled: true, session: track, playbackState: .paused),
+      presentationStyle: .notchAttached(notchSize: .init(width: 185, height: 32)),
+      surfaceSize: .init(width: 273, height: 32), onAction: { _ in }, onActivateSurface: {},
+      onRequestKeyboardNavigation: {}, onSurfaceNavigation: { _ in })
+    let renderer = ImageRenderer(content: player.environment(\.displayScale, 2))
+    renderer.scale = 2
+    let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+    XCTAssertEqual(bitmap.pixelsWide, 546)
+    XCTAssertEqual(bitmap.pixelsHigh, 64)
+    func visibleBounds(_ columns: Range<Int>) -> CGRect {
+      var bounds = CGRect.null
+      for y in 0..<64 {
+        for x in columns {
+          guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+            pixel.alphaComponent > 0.5,
+            max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.2
+          else { continue }
+          bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+        }
+      }
+      return bounds
+    }
+    // At 2x the visible left wing spans x=16...88. A square cover leaves
+    // 16 pixels on either side, with a one-pixel lift above the centerline.
+    XCTAssertEqual(visibleBounds(0..<88), CGRect(x: 32, y: 11, width: 40, height: 40))
+    let bars = visibleBounds(458..<546)
+    XCTAssertEqual(bars.midX, 494, accuracy: 0.5)
+    XCTAssertEqual(bars.midY, 31, accuracy: 0.5)
+  }
+
   func testFavoriteAndRepeatButtonsReflectOnlyTheReportedState() throws {
     let style = TopSurfacePresentationStyle.notchAttached(notchSize: .init(width: 185, height: 32))
     func card(_ action: MediaSecondaryAction, active: Bool) throws -> MediaSurfacePayload {
