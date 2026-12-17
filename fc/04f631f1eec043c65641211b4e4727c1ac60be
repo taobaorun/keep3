@@ -1,8 +1,8 @@
+distribution/release-notes/1.0.6.md
+  s_1258edea7ad543::t_b17dc35cc49437 29-33,36-46
+  s_1258edea7ad543::t_9ce7694d1643fe 34-35
 CHANGELOG.md
   s_1258edea7ad543::t_b17dc35cc49437 5
-distribution/release-notes/1.0.6.md
-  s_1258edea7ad543::t_9ce7694d1643fe 34-35
-  s_1258edea7ad543::t_b17dc35cc49437 29-33,36-46
 ---
 {
   "schema_version": "authorship/3.0.0",
