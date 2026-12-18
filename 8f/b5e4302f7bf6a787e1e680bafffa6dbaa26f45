@@ -1,0 +1,32 @@
+Keep3/Overlay/CalendarAgendaView.swift
+  s_ca4689d32dbf16::t_c1a6fee6552bba 222,352
+  s_ca4689d32dbf16::t_9bcb06a24aec9d 372,388,453
+Keep3/App/IslandExperience.swift
+  s_ca4689d32dbf16::t_c1a6fee6552bba 4-7,59
+Keep3/Overlay/IslandActivityViews.swift
+  s_ca4689d32dbf16::t_c1a6fee6552bba 15
+Keep3/Overlay/IslandDeviceView.swift
+  s_ca4689d32dbf16::t_914af055643318 256-259
+  s_ca4689d32dbf16::t_c1a6fee6552bba 315-316
+  s_ca4689d32dbf16::t_afa561031752eb 260
+Keep3/Overlay/CalendarSurfaceView.swift
+  s_ca4689d32dbf16::t_1a827b80aae5fa 296
+Keep3/Overlay/TopSurfaceView.swift
+  s_ca4689d32dbf16::t_25a499309ab148 951
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8fb5e4302f7bf6a787e1e680bafffa6dbaa26f45",
+  "prompts": {},
+  "sessions": {
+    "s_ca4689d32dbf16": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2771b-eca1-7780-88fd-ede6c917d1cf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}

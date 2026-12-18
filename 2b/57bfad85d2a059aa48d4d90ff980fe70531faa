@@ -1,0 +1,36 @@
+Keep3/Features/Settings/CalendarSettingsView.swift
+  s_1bfa050585d67f::t_6731873509acb4 17,83-84
+  s_1bfa050585d67f::t_0e7c6289606f84 85
+Keep3/Overlay/SurfaceNavigationCoordinator.swift
+  s_1bfa050585d67f::t_6731873509acb4 16-21,35,83,173,195-200,236,254-255,501-507,530,610-613
+Keep3/Persistence/IslandPreferences.swift
+  s_1bfa050585d67f::t_6731873509acb4 99
+Keep3/App/Keep3App.swift
+  s_1bfa050585d67f::t_e8b630bf1b8f7a 455-457,1075,1168,1205-1214,1265,1954,1998-1999
+Keep3/Features/Settings/IslandSettingsView.swift
+  s_1bfa050585d67f::t_205a21ff15f5f4 232
+Keep3Tests/Calendar/CalendarAgendaTests.swift
+  s_1bfa050585d67f::t_ab292e5023c5fc 21-46
+Keep3Tests/Calendar/CalendarSessionCoordinatorTests.swift
+  s_1bfa050585d67f::t_722634e93cf181 9-19
+Keep3Tests/Overlay/SurfaceNavigationCoordinatorTests.swift
+  s_1bfa050585d67f::t_6bc4982d4f3b42 7-86
+docs/keep3-island.md
+  s_1bfa050585d67f::t_b5adee2481babf 14,16-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2b57bfad85d2a059aa48d4d90ff980fe70531faa",
+  "prompts": {},
+  "sessions": {
+    "s_1bfa050585d67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27784-1d6f-7ab3-b879-423e617d9b91",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}
