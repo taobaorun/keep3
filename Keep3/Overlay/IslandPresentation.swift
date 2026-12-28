@@ -154,11 +154,11 @@ final class IslandTimeline {
     if next.isCalendar, notice != nil { return false }
     cancelHover()
     generation &+= 1
-    let token = generation
+    let noticeGeneration = generation
     closeTimer?.cancel()
     notice = next
     closeTimer = scheduler.schedule(after: next.duration(using: options)) { [weak self] in
-      guard let self, self.generation == token, self.notice == next else { return }
+      guard let self, self.generation == noticeGeneration, self.notice == next else { return }
       self.clear()
     }
     onChange()
@@ -197,9 +197,9 @@ final class IslandTimeline {
   func scheduleHover(after delay: TimeInterval, action: @escaping @MainActor () -> Void) {
     cancelHover()
     guard notice == nil else { return }
-    let token = hoverGeneration
+    let scheduledHover = hoverGeneration
     pendingHover = scheduler.schedule(after: delay) { [weak self] in
-      guard let self, self.hoverGeneration == token, self.notice == nil else { return }
+      guard let self, self.hoverGeneration == scheduledHover, self.notice == nil else { return }
       self.pendingHover = nil
       action()
     }
@@ -213,12 +213,29 @@ final class IslandTimeline {
 }
 
 enum ExpandedSurfaceChoice: Equatable, Sendable {
-  case priorities, player, pair, calendar, applications
+  case priorities, player
+  case otherPlayer(String)
+  case pair, calendar, applications
+
+  var otherPlayerID: String? {
+    if case .otherPlayer(let id) = self { return id }
+    return nil
+  }
+
+  // A concrete process belongs only to this expansion. The resting selection
+  // can remember player vs. pair, never a background process.
+  var preferredMediaPage: Self? {
+    switch self {
+    case .player, .otherPlayer: .player
+    case .pair: .pair
+    default: nil
+    }
+  }
 
   // Applications is a temporary expanded page. It never becomes a resting activity.
   var owner: SurfaceComponentID? {
     switch self {
-    case .player, .pair: .media
+    case .player, .otherPlayer, .pair: .media
     case .priorities: .priorities
     case .calendar: .calendar
     case .applications: nil
@@ -227,12 +244,19 @@ enum ExpandedSurfaceChoice: Equatable, Sendable {
 
   static func choices(
     available: Set<SurfaceComponentID>, pairing: IslandPairing,
-    calendarAuthorized: Bool, applicationsEnabled: Bool = false
+    calendarAuthorized: Bool, applicationsEnabled: Bool = false,
+    players: MediaPlayerSelection? = nil
   ) -> [Self] {
     var result: [Self] = []
     if available.contains(.priorities) { result.append(.priorities) }
     if available.contains(.media) {
-      result.append(.player)
+      if let players {
+        for id in players.pageIDs {
+          result.append(id == players.primary.session.sessionID ? .player : .otherPlayer(id))
+        }
+      } else {
+        result.append(.player)
+      }
       if available.contains(.calendar), calendarAuthorized, pairing != .off {
         result.append(.pair)
       }

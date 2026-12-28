@@ -74,6 +74,7 @@ struct IslandInteractionSettings: View {
       Text("越线时会给出反馈。松手前往回滑可以取消，松手后只执行一次。键盘方向键不受这些开关影响。").islandHint
     }
     IslandGroup("展开内容", "rectangle.split.2x1") {
+      Text("点按中央展开当前组件，向下轻扫或按鼠标中键切换。播放来源为“自动”时，每个播放器各占一页。").islandHint
       Picker("音乐与日程双栏", selection: $model.options.pairing) {
         Text("自动").tag(IslandPairing.automatic)
         Text("可用时始终显示").tag(IslandPairing.always)

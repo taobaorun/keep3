@@ -13,6 +13,33 @@ final class MediaRemoteSnapshotEncoderTests: XCTestCase {
   private let progressKey = "kMRMediaRemoteNowPlayingInfoElapsedTime"
   private let identifierKey = "kMRMediaRemoteNowPlayingInfoUniqueIdentifier"
 
+  func testRepeatedClicksCoalesceUntilARealStateChangeRejectionOrDeadline() {
+    var encoder = MediaRemoteSnapshotEncoder()
+    let clock = ContinuousClock.now
+    func show(_ title: String, _ state: MediaPlaybackState) {
+      _ = encoder.snapshot(
+        information: [titleKey: title], playbackState: state,
+        application: player, capabilities: [.playPause])
+    }
+    show("One", .paused)
+    XCTAssertTrue(encoder.reserveToggle(at: clock))
+    show("One", .paused)
+    XCTAssertFalse(encoder.reserveToggle(at: clock + .milliseconds(40)))
+    show("One", .playing)
+    let pauseAt = clock + .milliseconds(55)
+    XCTAssertTrue(encoder.reserveToggle(at: pauseAt))
+    encoder.rejectToggle(sentAt: clock)
+    XCTAssertFalse(encoder.reserveToggle(at: clock + .milliseconds(60)))
+    encoder.rejectToggle(sentAt: pauseAt)
+    XCTAssertTrue(encoder.reserveToggle(at: clock + .milliseconds(65)))
+    XCTAssertTrue(encoder.reserveToggle(at: clock + .milliseconds(465)))
+    show("Two", .playing)
+    XCTAssertTrue(encoder.reserveToggle(at: clock + .milliseconds(470)))
+    _ = encoder.unavailable()
+    show("Two", .playing)
+    XCTAssertTrue(encoder.reserveToggle(at: clock + .milliseconds(476)))
+  }
+
   func testRuntimeIdentityNeverErasesAnUnverifiableConcreteClient() throws {
     var encoder = MediaRemoteSnapshotEncoder()
     let info: NSDictionary = [titleKey: "First", identifierKey: "a"]

@@ -64,6 +64,8 @@
 		100000000000000000000035 /* LaunchAtLoginService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000037 /* LaunchAtLoginService.swift */; };
 		100000000000000000000036 /* Keep3UITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000039 /* Keep3UITests.swift */; };
 		100000000000000000000047 /* MediaRemoteSymbolsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000049 /* MediaRemoteSymbolsTests.swift */; };
+		3B975A9412FD4261A890D699 /* MediaPlayerCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3262F5F20376435BADECA431 /* MediaPlayerCatalogTests.swift */; };
+		4D91B95DA2274644848D3500 /* MediaInterruptionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE72381787814DBEB579C870 /* MediaInterruptionTests.swift */; };
 		1000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift */; };
 		100000000000000000000048 /* MediaSessionNormalizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000050 /* MediaSessionNormalizationTests.swift */; };
 		100000000000000000000049 /* MediaSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000051 /* MediaSession.swift */; };
@@ -105,6 +107,10 @@
 		100000000000000000000071 /* MediaSurfacePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000070 /* MediaSurfacePresentationTests.swift */; };
 		100000000000000000000072 /* SurfaceScrollEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000071 /* SurfaceScrollEvent.swift */; };
 		100000000000000000000073 /* MediaCommandCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000072 /* MediaCommandCoordinator.swift */; };
+		D60CBF73C3D0473791FC6D7A /* MediaAudioActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47334DBFC62649B490E0A300 /* MediaAudioActivity.swift */; };
+		100FF1C49704405284197BE5 /* MediaPlayerCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 801BCBA43C824D58AD58D116 /* MediaPlayerCatalog.swift */; };
+		7C01A97E4CDF4249A9026C7C /* MediaInterruptionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76E7485E82914C8685F80B10 /* MediaInterruptionCoordinator.swift */; };
+		C46B135979814E4888A96753 /* PlayerPauseMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9C65FD9C26E4339B28E765D /* PlayerPauseMenu.swift */; };
 		02844365CB30A08A729E50AD /* IslandAudioMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 377BF8A4F44F31D6838B8F9A /* IslandAudioMeter.swift */; };
 		100000000000000000000074 /* SurfaceHapticFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000073 /* SurfaceHapticFeedback.swift */; };
 		100000000000000000000076 /* MediaCommandCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000075 /* MediaCommandCoordinatorTests.swift */; };
@@ -295,6 +301,8 @@
 		200000000000000000000047 /* FocusSurfaceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSurfaceSettingsView.swift; sourceTree = "<group>"; };
 		200000000000000000000048 /* SurfacePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfacePreview.swift; sourceTree = "<group>"; };
 		200000000000000000000049 /* MediaRemoteSymbolsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteSymbolsTests.swift; sourceTree = "<group>"; };
+		3262F5F20376435BADECA431 /* MediaPlayerCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaPlayerCatalogTests.swift; sourceTree = "<group>"; };
+		FE72381787814DBEB579C870 /* MediaInterruptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaInterruptionTests.swift; sourceTree = "<group>"; };
 		2000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaRemoteSnapshotEncoderTests.swift; sourceTree = "<group>"; };
 		200000000000000000000050 /* MediaSessionNormalizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSessionNormalizationTests.swift; sourceTree = "<group>"; };
 		200000000000000000000051 /* MediaSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSession.swift; sourceTree = "<group>"; };
@@ -331,6 +339,10 @@
 		200000000000000000000070 /* MediaSurfacePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSurfacePresentationTests.swift; sourceTree = "<group>"; };
 		200000000000000000000071 /* SurfaceScrollEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfaceScrollEvent.swift; sourceTree = "<group>"; };
 		200000000000000000000072 /* MediaCommandCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCommandCoordinator.swift; sourceTree = "<group>"; };
+		47334DBFC62649B490E0A300 /* MediaAudioActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaAudioActivity.swift; sourceTree = "<group>"; };
+		801BCBA43C824D58AD58D116 /* MediaPlayerCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaPlayerCatalog.swift; sourceTree = "<group>"; };
+		76E7485E82914C8685F80B10 /* MediaInterruptionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaInterruptionCoordinator.swift; sourceTree = "<group>"; };
+		B9C65FD9C26E4339B28E765D /* PlayerPauseMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerPauseMenu.swift; sourceTree = "<group>"; };
 		377BF8A4F44F31D6838B8F9A /* IslandAudioMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandAudioMeter.swift; sourceTree = "<group>"; };
 		200000000000000000000073 /* SurfaceHapticFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfaceHapticFeedback.swift; sourceTree = "<group>"; };
 		200000000000000000000075 /* MediaCommandCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCommandCoordinatorTests.swift; sourceTree = "<group>"; };
@@ -484,6 +496,10 @@
 				20000000000000000000006B /* MediaArtworkDecoder.swift */,
 				200000000000000000000071 /* SurfaceScrollEvent.swift */,
 				200000000000000000000072 /* MediaCommandCoordinator.swift */,
+				47334DBFC62649B490E0A300 /* MediaAudioActivity.swift */,
+				801BCBA43C824D58AD58D116 /* MediaPlayerCatalog.swift */,
+				76E7485E82914C8685F80B10 /* MediaInterruptionCoordinator.swift */,
+				B9C65FD9C26E4339B28E765D /* PlayerPauseMenu.swift */,
 				377BF8A4F44F31D6838B8F9A /* IslandAudioMeter.swift */,
 				8E30A4A8A02AB7B6082452EA /* IslandOutput.swift */,
 				FD4B8B5C2A8E8332523030F4 /* BrowserPlaybackFocus.swift */,
@@ -543,6 +559,8 @@
 			isa = PBXGroup;
 			children = (
 				200000000000000000000049 /* MediaRemoteSymbolsTests.swift */,
+				3262F5F20376435BADECA431 /* MediaPlayerCatalogTests.swift */,
+				FE72381787814DBEB579C870 /* MediaInterruptionTests.swift */,
 				2000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift */,
 				200000000000000000000050 /* MediaSessionNormalizationTests.swift */,
 				200000000000000000000066 /* MediaSourcePolicyTests.swift */,
@@ -1083,6 +1101,10 @@
 				10000000000000000000006F /* MediaSettingsView.swift in Sources */,
 				100000000000000000000072 /* SurfaceScrollEvent.swift in Sources */,
 				100000000000000000000073 /* MediaCommandCoordinator.swift in Sources */,
+				D60CBF73C3D0473791FC6D7A /* MediaAudioActivity.swift in Sources */,
+				100FF1C49704405284197BE5 /* MediaPlayerCatalog.swift in Sources */,
+				7C01A97E4CDF4249A9026C7C /* MediaInterruptionCoordinator.swift in Sources */,
+				C46B135979814E4888A96753 /* PlayerPauseMenu.swift in Sources */,
 				02844365CB30A08A729E50AD /* IslandAudioMeter.swift in Sources */,
 				100000000000000000000074 /* SurfaceHapticFeedback.swift in Sources */,
 				100000000000000000000078 /* MediaSurfaceInteractionModel.swift in Sources */,
@@ -1149,6 +1171,8 @@
 				100000000000000000000041 /* SurfaceModeCoordinatorTests.swift in Sources */,
 				100000000000000000000043 /* SignatureSurfaceTransitionTests.swift in Sources */,
 				100000000000000000000047 /* MediaRemoteSymbolsTests.swift in Sources */,
+				3B975A9412FD4261A890D699 /* MediaPlayerCatalogTests.swift in Sources */,
+				4D91B95DA2274644848D3500 /* MediaInterruptionTests.swift in Sources */,
 				1000000000000000000000D8 /* MediaRemoteSnapshotEncoderTests.swift in Sources */,
 				100000000000000000000048 /* MediaSessionNormalizationTests.swift in Sources */,
 				100000000000000000000062 /* MediaSourcePolicyTests.swift in Sources */,

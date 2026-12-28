@@ -108,8 +108,8 @@ struct MediaSession: Equatable, Sendable {
   let album: String?
   let applicationName: String?
   let publicShareURL: URL?
-  let artworkData: Data?
-  let artworkMIMEType: String?
+  private(set) var artworkData: Data?
+  private(set) var artworkMIMEType: String?
   let duration: TimeInterval?
   let progress: TimeInterval?
   let progressSampleDate: Date?
@@ -120,6 +120,29 @@ struct MediaSession: Equatable, Sendable {
   let skipBackwardInterval: TimeInterval?
   let metadata: MediaPlaybackMetadata
   let capabilities: Set<MediaCapability>
+
+  var processIdentifier: Int32? {
+    guard let id = sourceBundleIdentifier, !id.isEmpty,
+      let pid = Int32(sessionID.dropFirst(id.count + 1)), pid > 0,
+      sessionID == "\(id):\(pid)"
+    else { return nil }
+    return pid
+  }
+
+  // QuickTime frequently publishes a timeline without a title or artwork.
+  var hasPlayableItem: Bool {
+    title != nil || artist != nil || (duration ?? 0) > 0 || metadata.isLive
+  }
+
+  func reusingCover(from previous: Self?) -> Self {
+    guard artworkData == nil, let previous, previous.sessionID == sessionID,
+      title != nil, previous.title == title, previous.artist == artist, previous.album == album
+    else { return self }
+    var result = self
+    result.artworkData = previous.artworkData
+    result.artworkMIMEType = previous.artworkMIMEType
+    return result
+  }
 
   static func normalize(_ wire: MediaSessionWirePayload) -> MediaSession? {
     guard
@@ -270,6 +293,7 @@ struct MediaSession: Equatable, Sendable {
 struct MediaSessionSnapshot: Equatable, Sendable {
   let session: MediaSession
   let playbackState: MediaPlaybackState
+  let isSystemPlayer: Bool
   let subscriptionEpoch: UInt64
   let capabilityRevision: UInt64
   let contentRevision: UInt64
@@ -281,10 +305,11 @@ struct MediaSessionSnapshot: Equatable, Sendable {
     subscriptionEpoch: UInt64,
     capabilityRevision: UInt64,
     contentRevision: UInt64,
-    artworkRevision: UInt64? = nil
+    artworkRevision: UInt64? = nil, isSystemPlayer: Bool = true
   ) {
     self.session = session
     self.playbackState = playbackState
+    self.isSystemPlayer = isSystemPlayer
     self.subscriptionEpoch = subscriptionEpoch
     self.capabilityRevision = capabilityRevision
     self.contentRevision = contentRevision
@@ -295,6 +320,7 @@ struct MediaSessionSnapshot: Equatable, Sendable {
 struct MediaAdapterSnapshot: Equatable, Sendable {
   let session: MediaSession
   let playbackState: MediaPlaybackState
+  let isSystemPlayer: Bool
   let capabilityRevision: UInt64
   let contentRevision: UInt64
   let artworkRevision: UInt64
@@ -304,10 +330,11 @@ struct MediaAdapterSnapshot: Equatable, Sendable {
     playbackState: MediaPlaybackState,
     capabilityRevision: UInt64,
     contentRevision: UInt64,
-    artworkRevision: UInt64? = nil
+    artworkRevision: UInt64? = nil, isSystemPlayer: Bool = true
   ) {
     self.session = session
     self.playbackState = playbackState
+    self.isSystemPlayer = isSystemPlayer
     self.capabilityRevision = capabilityRevision
     self.contentRevision = contentRevision
     self.artworkRevision = artworkRevision ?? contentRevision
@@ -395,6 +422,7 @@ struct MediaAdapterSnapshot: Equatable, Sendable {
 
     self.session = session
     self.playbackState = playbackState
+    isSystemPlayer = propertyList["isSystemPlayer"] as? Bool ?? false
     self.capabilityRevision = capabilityRevision
     self.contentRevision = contentRevision
     if let artworkRevisionValue = propertyList["artworkRevision"] {

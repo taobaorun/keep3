@@ -549,6 +549,19 @@ final class MediaPlaybackWireTests: XCTestCase {
     XCTAssertTrue(snapshot.session.capabilities.isSuperset(of: [.favorite, .repeatOne]))
     XCTAssertEqual(
       snapshot.session.sourceBundleIdentifier, MediaPlaybackSource.music.bundleIdentifier)
+    let targeted = expectation(description: "Addressed command delivered over XPC")
+    targeted.expectedFulfillmentCount = 2
+    let validCommand = MediaPlayerCommand(
+      ownerID: "com.apple.QuickTimePlayerX:88", player: snapshot.session, action: .play)
+    let encoded = try PropertyListEncoder().encode(validCommand)
+    for value in [encoded, Data()] {
+      remote.sendPlayerCommand(value) { result in
+        XCTAssertEqual(result, value.isEmpty ? "rejected" : "accepted")
+        targeted.fulfill()
+      }
+    }
+    let routed = await XCTWaiter.fulfillment(of: [targeted], timeout: 3)
+    XCTAssertEqual(routed, .completed)
     let sent = expectation(description: "Acknowledged valid and rejected unsupported commands")
     sent.expectedFulfillmentCount = 9
     for (rate, revision) in [
@@ -668,6 +681,13 @@ private final class LocalMediaPlayer: NSObject, NSXPCListenerDelegate, MediaRemo
     reply(true)
   }
 
+  func sendPlayerCommand(_ request: Data, reply: @escaping @Sendable (String) -> Void) {
+    guard let command = try? PropertyListDecoder().decode(MediaPlayerCommand.self, from: request),
+      command.action == .play, command.ownerID != command.sessionID
+    else { return reply(MediaPlayerCommand.Result.rejected.rawValue) }
+    reply(MediaPlayerCommand.Result.accepted.rawValue)
+  }
+
   func sendCommand(
     _ action: String, sessionID: String, capabilityRevision: NSNumber,
     contentRevision: NSNumber, requiresClient: Bool, value: NSNumber?,
@@ -698,6 +718,9 @@ private final class LocalMediaPlayer: NSObject, NSXPCListenerDelegate, MediaRemo
     reply(MediaCompatibilityReport.unavailable.propertyList)
   }
   func updateWorkspaceContext(runningApplications: NSArray, frontmostBundleIdentifier: String?) {}
+  func otherPlayers(for sessionID: String, reply: @escaping @Sendable (NSArray?) -> Void) {
+    reply([])
+  }
   func stopMonitoring() {}
 }
 

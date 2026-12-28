@@ -6,7 +6,7 @@ import SwiftUI
 struct MediaProgressSample: Equatable {
   enum Source: Hashable {
     case media(session: String, bundle: String?, content: UInt64, capability: UInt64)
-    case lock(token: UUID, progressID: UUID)
+    case lock(controlID: UUID, progressID: UUID)
   }
 
   struct Identity: Hashable {
@@ -50,7 +50,8 @@ struct MediaProgressSample: Equatable {
         session: media.sessionID, bundle: session.sourceBundleIdentifier,
         content: media.contentRevision, capability: media.capabilityRevision),
       duration: duration, speed: media.playbackState == .playing ? session.playbackRate : 0,
-      supportsSeek: session.capabilities.contains(.seek), controlsEnabled: media.areControlsEnabled)
+      supportsSeek: media.transportCapabilities.contains(.seek),
+      controlsEnabled: media.areControlsEnabled)
     self.elapsed = elapsed
     sampledAt = session.progressSampleDate
   }
@@ -60,7 +61,7 @@ struct MediaProgressSample: Equatable {
       let elapsed = track.position(at: track.sampledAt)
     else { return nil }
     identity = .init(
-      source: .lock(token: controls.token, progressID: controls.progressID), duration: duration,
+      source: .lock(controlID: controls.token, progressID: controls.progressID), duration: duration,
       speed: track.playing ? ((0.1...8).contains(track.rate) ? track.rate : 1) : 0,
       supportsSeek: controls.seek, controlsEnabled: true)
     self.elapsed = elapsed

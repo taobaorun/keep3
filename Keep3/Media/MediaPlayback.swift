@@ -1,5 +1,27 @@
 import Foundation
 
+/// A call can displace a music player in the system UI. Its audio is an
+/// interruption, never a media card or a destination for transport commands.
+enum MediaApplicationRole {
+  case player, communication, meeting
+
+  init(_ bundleID: String?) {
+    switch bundleID?.lowercased() {
+    case "com.apple.facetime", "com.apple.phone", "com.apple.mobilephone",
+      "com.apple.avconferenced", "com.apple.telephonyutilities.callservicesd",
+      "com.apple.callservicesd", "com.dingtalk.meeting",
+      "5zsl2cju2t.com.dingtalk.meeting", "5zsl2cju2t.com.dingtalk.meetingbuddy",
+      "us.zoom.xos", "com.tencent.meeting":
+      self = .meeting
+    case "com.alibaba.dingtalkmac", "dd.work.exclusive4antding",
+      "com.microsoft.teams", "com.microsoft.teams2":
+      self = .communication
+    default:
+      self = .player
+    }
+  }
+}
+
 /// Fixed sources are addressed as individual clients even when a different
 /// player is currently handling the system transport keys.
 enum MediaPlaybackSource: String, CaseIterable, Sendable {
@@ -184,17 +206,21 @@ struct MediaRemoteTransport: Equatable, Sendable {
   private(set) var isFavorite: Bool?
   private(set) var repeatMode: MediaRepeatMode?
   // Legacy metadata can outlive the player's latest command list.
+  private(set) var supportsPlay = false
+  private(set) var supportsPause = false
   private(set) var disabledCommands: Set<Int32> = []
 
   mutating func noteDisabled(_ command: Int32) {
     switch command {
-    case 2, 12, 13, 17, 18, 21, 24, 25: disabledCommands.insert(command)
+    case 0, 1, 2, 12, 13, 17, 18, 21, 24, 25: disabledCommands.insert(command)
     default: break
     }
   }
 
   mutating func include(command: Int32, options: NSDictionary?) {
     switch command {
+    case 0: supportsPlay = true
+    case 1: supportsPause = true
     case 21:
       let active = options?["kMRMediaRemoteCommandInfoIsActiveKey"]
       isFavorite = MediaPlaybackMetadata.optionalFlag(active)

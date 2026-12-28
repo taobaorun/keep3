@@ -8,6 +8,7 @@ struct MediaSourcePolicy: Equatable, Sendable {
 
   func allows(_ session: MediaSession, frontmostBundleIdentifier: String?) -> Bool {
     guard isMediaFirstEnabled, session.capabilities.contains(.playPause),
+      MediaApplicationRole(session.sourceBundleIdentifier) == .player,
       source.accepts(session.sourceBundleIdentifier)
     else { return false }
     guard let source = session.sourceBundleIdentifier else { return true }

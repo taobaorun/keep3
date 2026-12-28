@@ -32,6 +32,83 @@ struct ApplicationShortcut: Codable, Equatable {
   }
 }
 
+/// An unmodified Space belongs to the player only while the pointer is
+/// inside it. No keyboard monitor or application activation is needed.
+@MainActor
+final class MediaSpaceShortcut {
+  private static let signature: OSType = 0x4b33_5350
+  private static var handler: EventHandlerRef?
+  private static var reference: EventHotKeyRef?
+  private static var generation: UInt32 = 0
+  private static weak var current: MediaSpaceShortcut?
+  private var held = false
+  private let press: () -> Void
+
+  init(press: @escaping () -> Void) { self.press = press }
+
+  var active: Bool { Self.current === self && Self.reference != nil }
+
+  func setActive(_ active: Bool) {
+    guard active != self.active else { return }
+    Self.unregister()
+    guard active, Self.installHandler() else { return }
+    Self.generation &+= 1
+    var key: EventHotKeyRef?
+    guard
+      RegisterEventHotKey(
+        UInt32(kVK_Space), 0, EventHotKeyID(signature: Self.signature, id: Self.generation),
+        GetApplicationEventTarget(), 0, &key
+      ) == noErr, let key
+    else { return }
+    Self.reference = key
+    Self.current = self
+  }
+
+  private static func unregister() {
+    if let reference { UnregisterEventHotKey(reference) }
+    reference = nil
+    current?.held = false
+    current = nil
+  }
+
+  private static func installHandler() -> Bool {
+    if handler != nil { return true }
+    var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+    }
+    return InstallEventHandler(
+      GetApplicationEventTarget(),
+      { _, event, _ in
+        guard let event else { return OSStatus(eventNotHandledErr) }
+        var identifier = EventHotKeyID()
+        guard
+          GetEventParameter(
+            event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+            nil, MemoryLayout<EventHotKeyID>.size, nil, &identifier
+          ) == noErr
+        else { return OSStatus(eventNotHandledErr) }
+        let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+        return MainActor.assumeIsolated {
+          guard identifier.signature == MediaSpaceShortcut.signature,
+            identifier.id == MediaSpaceShortcut.generation
+          else { return OSStatus(eventNotHandledErr) }
+          guard let current = MediaSpaceShortcut.current else {
+            MediaSpaceShortcut.unregister()
+            return OSStatus(eventNotHandledErr)
+          }
+          current.receive(down: down)
+          return noErr
+        }
+      }, events.count, &events, nil, &handler) == noErr
+  }
+
+  func receive(down: Bool) {
+    guard active, down != held else { return }
+    held = down
+    if down { press() }
+  }
+}
+
 /// Register one explicit key combination rather than monitor global keystrokes.
 @MainActor
 final class ApplicationShortcutController: ObservableObject {

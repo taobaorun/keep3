@@ -102,9 +102,17 @@ struct MediaSurfacePresentation: Equatable, Sendable {
   let appearance: MediaSurfaceAppearance
   let trackChangeDirection: MediaTrackDirection?
   let trackPeek: MediaTrackPeek?
+  let hasMultiplePlayers: Bool
+  let isBrowsingPlayer: Bool
+  let isLastKnown: Bool
+  let commandFailed: Bool
 
   init(payload: MediaSurfacePayload) {
     let session = payload.session
+    hasMultiplePlayers = payload.playerSelection != nil
+    isBrowsingPlayer = payload.isBrowsingPlayer
+    commandFailed = payload.playerSelection?.commandFailed == true
+    isLastKnown = payload.isBrowsingPlayer && payload.playbackState == .unknown
     sessionID = payload.sessionID
     contentRevision = payload.contentRevision
     sourceBundleIdentifier = session?.sourceBundleIdentifier.flatMap {
@@ -130,10 +138,10 @@ struct MediaSurfacePresentation: Equatable, Sendable {
     isPlaying = payload.playbackState == .playing
     playbackRate = session?.playbackRate ?? 1
     reportedPlaybackRate = session?.reportedPlaybackRate
-    playbackRates = session?.playbackRates ?? []
+    playbackRates = payload.isBrowsingPlayer ? [] : session?.playbackRates ?? []
     metadata = session?.metadata ?? .init()
-    nativeBackwardInterval = session?.skipBackwardInterval
-    nativeForwardInterval = session?.skipForwardInterval
+    nativeBackwardInterval = payload.isBrowsingPlayer ? nil : session?.skipBackwardInterval
+    nativeForwardInterval = payload.isBrowsingPlayer ? nil : session?.skipForwardInterval
     isExpanded = payload.isExpanded
     isTemporaryExpansion = payload.isTemporaryExpansion
     areControlsEnabled = payload.areControlsEnabled
@@ -143,7 +151,7 @@ struct MediaSurfacePresentation: Equatable, Sendable {
     progress = session?.progress
     duration = session?.duration
     progressSampleDate = session?.progressSampleDate
-    canSeek = session?.capabilities.contains(.seek) == true
+    canSeek = payload.transportCapabilities.contains(.seek)
     canHideSource =
       session?.sourceBundleIdentifier.map(
         MediaPreferences.isPersistableBundleIdentifier
@@ -163,7 +171,7 @@ struct MediaSurfacePresentation: Equatable, Sendable {
     }
 
     var actions: [MediaSurfaceAction] = []
-    let capabilities = session?.capabilities ?? []
+    let capabilities = payload.transportCapabilities
     if capabilities.contains(.previous) {
       actions.append(.previous)
     }
@@ -231,8 +239,12 @@ struct MediaSurfacePresentation: Equatable, Sendable {
     }
   }
 
+  private var usesVideoSubtitle: Bool {
+    hasMultiplePlayers && metadata.kind == .video && !metadata.isLive && artist == nil
+  }
+
   var badgeLabels: [String] {
-    var labels = [contentLabel].compactMap { $0 }
+    var labels = usesVideoSubtitle ? [] : [contentLabel].compactMap { $0 }
     if metadata.badges.contains(.lossless) { labels.append("Lossless") }
     if metadata.badges.contains(.dolbyAtmos) { labels.append("Dolby Atmos") }
     return labels
@@ -259,6 +271,8 @@ struct MediaSurfacePresentation: Equatable, Sendable {
   }
 
   var subtitle: String {
+    if isLastKnown { return "最近播放" }
+    if usesVideoSubtitle { return isPlaying ? "视频 · 正在播放" : "视频 · 已暂停" }
     if let artist, !artist.isEmpty { return artist }
     if let applicationName, !applicationName.isEmpty, applicationName != title {
       return applicationName
@@ -267,6 +281,7 @@ struct MediaSurfacePresentation: Equatable, Sendable {
   }
 
   var detailedSubtitle: String {
+    if commandFailed { return "暂时无法控制此播放器，请重试" }
     var parts = [subtitle]
     if let album, album != title, !parts.contains(album) { parts.append(album) }
     if let applicationName, applicationName != title, !parts.contains(applicationName) {
@@ -445,7 +460,7 @@ struct MediaSurfaceView: View {
     }
     // Exchange the controls inside the view that owns VoiceOver focus, so
     // returning to compact mode can focus its newly mounted play surface.
-    .id(presentation.isExpanded)
+    .id(presentation.isExpanded ? presentation.sessionID : nil)
     .transition(reduceMotion || keyboardNavigation ? .identity : .islandSwap)
     .foregroundStyle(.white)
     .background { mediaBackground(artwork: artwork.image) }
@@ -956,20 +971,24 @@ struct MediaSurfaceView: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        if presentation.usesInlineTransport {
-          inlineTransport
-        } else if presentation.appearance.showsWaveform {
+        if !presentation.usesInlineTransport && presentation.appearance.showsWaveform {
           MediaWaveformView(
             seed: presentation.sessionID,
             isPlaying: presentation.isPlaying,
             style: .expanded,
             accent: waveformAccent
           )
+          // A compact panel on another display may still be metering the
+          // primary. Never animate this page with a different player's audio.
+          .transformEnvironment(\.islandOptions) { options in
+            if payload.isBrowsingPlayer { options.meter = nil }
+          }
           .frame(
             width: MediaWaveformStyle.expanded.intrinsicWidth,
             height: MediaWaveformStyle.expanded.maximumHeight
           )
         }
+        if presentation.usesInlineTransport { inlineTransport }
       }
       .frame(height: 50)
       .padding(.horizontal, contentInset)
@@ -1031,7 +1050,10 @@ struct MediaSurfaceView: View {
         .contentShape(
           RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .help(presentation.openPlayerLabel)
+        .help(
+          [presentation.openPlayerLabel, playerPageDescription].compactMap { $0 }.joined(
+            separator: " · ")
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(presentation.openPlayerLabel)
         .accessibilityIdentifier("media.expanded.openPlayer")
@@ -1046,6 +1068,7 @@ struct MediaSurfaceView: View {
     hash.combine(payload.sessionID)
     hash.combine(payload.capabilityRevision)
     hash.combine(presentation.isPlaying)
+    hash.combine(presentation.isBrowsingPlayer)
     hash.combine(presentation.reportedPlaybackRate)
     hash.combine(presentation.playbackRates)
     hash.combine(presentation.interval(forward: true))
@@ -1296,10 +1319,22 @@ struct MediaSurfaceView: View {
     )
   }
 
+  private var playerPageDescription: String? {
+    guard let selection = payload.playerSelection,
+      let index = selection.pageIDs.firstIndex(of: payload.sessionID)
+    else { return nil }
+    let position = "第 \(index + 1) 个播放器，共 \(selection.pageIDs.count) 个"
+    return selection.displayed.isSystemPlayer ? position + "，系统控制" : position
+  }
+
   private var accessibilitySummary: String {
-    [presentation.title, presentation.artist, presentation.applicationName]
+    var parts = [presentation.title, presentation.artist, presentation.applicationName]
       .compactMap { $0 }
-      .joined(separator: "，")
+    if let playerPageDescription {
+      if let name = presentation.playerApplicationName, !parts.contains(name) { parts.append(name) }
+      parts.append(playerPageDescription)
+    }
+    return parts.joined(separator: "，")
   }
 }
 

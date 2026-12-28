@@ -220,7 +220,7 @@ struct IslandGuideView: View {
         IslandGroup("试一试", "sparkles") {
           guideLink("权限中心", "按需查看日历、蓝牙、音频和定位状态。", .permissions)
           guideLink("交互", "设置悬停等待、隐藏恢复、双栏和自然滚动。", .interaction)
-          guideLink("正在播放", "点左侧封面回到来源，点右侧波形暂停或继续。", .media)
+          guideLink("正在播放", "点封面回到来源。指针停在展开的播放器上时，可按空格播放或暂停。", .media)
           guideLink("日历", "选中日期查看全天安排，关联一件重点。", .calendar)
           guideLink("设备与电量", "预览耳机动画，设置低电量提醒。", .devices)
           guideLink("声音", "试听锁定、解锁和其他提示音。", .sound)
@@ -285,7 +285,8 @@ struct IslandPermissionCenter: View {
           .location)
         Divider()
         row(
-          "辅助功能", "可选，用于接管音量和亮度键，以及调整菜单栏图标的位置。", statuses["accessibility"], .systemAlerts,
+          "辅助功能", "可选，用于调节键、菜单栏收纳，以及通过后台播放器自己的菜单控制播放。", statuses["accessibility"],
+          .systemAlerts,
           .accessibility)
         Divider()
         row(

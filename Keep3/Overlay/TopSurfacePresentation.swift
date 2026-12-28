@@ -110,6 +110,14 @@ struct MediaSurfacePayload: Equatable, Sendable {
   let trackPeek: MediaTrackPeek?
   let isHovered: Bool
   let navigationContext: SurfaceNavigationContext
+  let playerSelection: MediaPlayerSelection?
+
+  var isBrowsingPlayer: Bool { playerSelection?.isBrowsing == true }
+
+  var transportCapabilities: Set<MediaCapability> {
+    if let playerSelection, playerSelection.isBrowsing { return playerSelection.controls }
+    return session?.capabilities ?? []
+  }
 
   init(
     sessionID: String,
@@ -126,27 +134,50 @@ struct MediaSurfacePayload: Equatable, Sendable {
     trackChangeDirection: MediaTrackDirection? = nil,
     trackPeek: MediaTrackPeek? = nil,
     isHovered: Bool = false,
-    navigationContext: SurfaceNavigationContext? = nil
+    navigationContext: SurfaceNavigationContext? = nil,
+    playerSelection: MediaPlayerSelection? = nil
   ) {
-    self.sessionID = sessionID
-    self.contentRevision = contentRevision
-    self.artworkRevision = artworkRevision ?? contentRevision
+    let picker = playerSelection.flatMap { selection -> MediaPlayerSelection? in
+      guard isExpanded, selection.pageIDs.count > 1,
+        sessionID == selection.primary.session.sessionID,
+        capabilityRevision == selection.primary.capabilityRevision,
+        contentRevision == selection.primary.contentRevision
+      else { return nil }
+      return selection
+    }
+    let alternate = picker?.alternate
+    self.playerSelection = picker
+    self.sessionID = alternate?.session.sessionID ?? sessionID
+    self.contentRevision = alternate?.contentRevision ?? contentRevision
+    self.artworkRevision = alternate?.artworkRevision ?? artworkRevision ?? contentRevision
     self.isExpanded = isExpanded
     self.level = level ?? (isExpanded ? .expanded : .compact)
-    self.areControlsEnabled = areControlsEnabled
-    self.session = session
-    self.playbackState = playbackState
-    self.capabilityRevision = capabilityRevision
+    self.areControlsEnabled = areControlsEnabled && picker?.isBusy != true
+    self.session = alternate?.session ?? session
+    self.playbackState = alternate?.playbackState ?? playbackState
+    self.capabilityRevision = alternate?.capabilityRevision ?? capabilityRevision
     self.expansionReason = expansionReason
     self.appearance = appearance
-    self.trackChangeDirection = trackChangeDirection
-    self.trackPeek = trackPeek
+    self.trackChangeDirection = alternate == nil ? trackChangeDirection : nil
+    self.trackPeek = alternate == nil ? trackPeek : nil
     self.isHovered = isHovered
     self.navigationContext = navigationContext ?? .isolated(.media)
   }
 
   var isTemporaryExpansion: Bool {
     expansionReason == .quickPeek
+  }
+
+  /// Actions can arrive from a retiring SwiftUI view after a player switch.
+  func matchesPlayer(_ current: MediaSessionSnapshot, browsing: Bool) -> Bool {
+    areControlsEnabled && isBrowsingPlayer == browsing && sessionID == current.session.sessionID
+      && session?.sourceBundleIdentifier == current.session.sourceBundleIdentifier
+      && session?.title == current.session.title && session?.artist == current.session.artist
+      && contentRevision == current.contentRevision
+      && capabilityRevision == current.capabilityRevision
+      && playbackState == current.playbackState
+      && (playerSelection == nil
+        || playerSelection?.primary.subscriptionEpoch == current.subscriptionEpoch)
   }
 }
 

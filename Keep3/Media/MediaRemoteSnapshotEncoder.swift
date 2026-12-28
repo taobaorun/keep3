@@ -28,6 +28,14 @@ enum MediaRemotePlayerIdentity {
     return false
   }
 
+  /// A dormant registered player can resume if the system has no target.
+  /// Once another process owns transport, even a per-client send can be redirected.
+  func permitsTransport(systemPID: Int32) -> Bool {
+    guard case .registered(let id, let pid) = self, let id, !id.isEmpty, let pid, pid > 0
+    else { return false }
+    return systemPID <= 0 || systemPID == pid
+  }
+
   func processIdentifier(for bundleID: String) -> Int32? {
     switch self {
     case .unidentifiedClient: return nil
@@ -65,7 +73,7 @@ enum MediaRemoteRoute {
 
 /// Encodes successive snapshots for one XPC receiver. Only artwork is sent as a delta.
 struct MediaRemoteSnapshotEncoder {
-  private struct ContentIdentity: Equatable {
+  struct ContentIdentity: Equatable, Sendable {
     let sessionID: String
     let uniqueIdentifier: String?
     let title: String?
@@ -94,6 +102,8 @@ struct MediaRemoteSnapshotEncoder {
   }
 
   private var content: ContentIdentity?
+  private var lastToggle: ContinuousClock.Instant?
+  private var isPlaying = false
   private var artwork: MediaArtworkPayload?
   private var contentRevision: UInt64 = 0
   private var artworkRevision: UInt64 = 0
@@ -105,6 +115,19 @@ struct MediaRemoteSnapshotEncoder {
 
   var currentSessionID: String? { content?.sessionID }
   var hasMetadata: Bool { content?.hasMetadata == true }
+
+  /// A command acknowledgement can precede the new state by a full refresh.
+  /// Coalesce clicks on the unchanged button, but never withhold a retry
+  /// indefinitely if the player accepts a command without updating its state.
+  mutating func reserveToggle(at now: ContinuousClock.Instant) -> Bool {
+    if let lastToggle, lastToggle.duration(to: now) < .milliseconds(400) { return false }
+    lastToggle = now
+    return true
+  }
+
+  mutating func rejectToggle(sentAt: ContinuousClock.Instant) {
+    if lastToggle == sentAt { lastToggle = nil }
+  }
 
   func accepts(
     _ target: MediaCommandTarget, source: MediaPlaybackSource,
@@ -142,6 +165,23 @@ struct MediaRemoteSnapshotEncoder {
     return .client
   }
 
+  /// On macOS even a command sent to an inactive client can reach the
+  /// foreground player. Require a fresh system client and an exact item match.
+  func interruptionDispatch(
+    for target: MediaCommandTarget, player: MediaRemotePlayerIdentity, information: NSDictionary?
+  ) -> MediaRemoteDispatch? {
+    guard target.requiresClient, isPlaying, case .system = player, let information,
+      route(for: target, player: player, information: information, useSystemSeek: false) == .client
+    else { return nil }
+    if let rate = information["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber,
+      (rate.finiteDoubleExcludingBoolean ?? 0) <= 0
+    {
+      return nil
+    }
+    return MediaRemoteDispatch(
+      action: .pause, value: nil, transport: currentTransport, duration: nil)
+  }
+
   /// Item changes require a concrete client and another read of its commands.
   /// A stale click cannot toggle a different item, process, or updated state.
   func itemDispatch(
@@ -169,7 +209,7 @@ struct MediaRemoteSnapshotEncoder {
       contentItemIdentifier: content.commandItemID)
   }
 
-  private func identity(for sessionID: String, information: NSDictionary) -> ContentIdentity {
+  func identity(for sessionID: String, information: NSDictionary) -> ContentIdentity {
     ContentIdentity(
       sessionID: sessionID, uniqueIdentifier: uniqueIdentifier(in: information),
       title: metadata(information["kMRMediaRemoteNowPlayingInfoTitle"]),
@@ -201,6 +241,7 @@ struct MediaRemoteSnapshotEncoder {
     playbackState: MediaPlaybackState,
     application: MediaRemoteRunningApplication?,
     transport: MediaRemoteTransport,
+    isSystemPlayer: Bool = true,
     details: MediaItemDetails? = nil,
     sampledAt: Date = Date()
   ) -> NSDictionary? {
@@ -239,10 +280,13 @@ struct MediaRemoteSnapshotEncoder {
       currentCapabilityRevision &+= 1
     }
     currentTransport = resolved
+    if changed || isPlaying != (playbackState == .playing) { lastToggle = nil }
+    isPlaying = playbackState == .playing
 
     var wire: [String: Any] = [
       "protocolVersion": NSNumber(value: MediaCompatibilityReport.protocolVersion),
       "isPresent": true,
+      "isSystemPlayer": isSystemPlayer,
       "sessionID": sessionID,
       "playbackState": playbackState.rawValue,
       "capabilityRevision": NSNumber(value: currentCapabilityRevision),
@@ -314,6 +358,8 @@ struct MediaRemoteSnapshotEncoder {
 
   private mutating func clearSession() {
     content = nil
+    lastToggle = nil
+    isPlaying = false
     currentSourceBundleIdentifier = nil
     currentTransport = .init()
     currentDuration = nil

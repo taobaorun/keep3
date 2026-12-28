@@ -186,6 +186,12 @@ final class MediaRemoteSymbolsTests: XCTestCase {
 
   func testDormantPlayerUpgradesReportedMetadataAndRetriesAreBounded() {
     XCTAssertEqual(
+      MediaRemoteDormantPlayerPolicy.playbackState(forPlaybackRate: 0, clientState: 1), .playing)
+    XCTAssertEqual(
+      MediaRemoteDormantPlayerPolicy.playbackState(forPlaybackRate: 1, clientState: 2), .paused)
+    XCTAssertEqual(
+      MediaRemoteDormantPlayerPolicy.playbackState(forPlaybackRate: 1, clientState: 0), .playing)
+    XCTAssertEqual(
       MediaRemoteDormantPlayerPolicy.playbackState(forPlaybackRate: 1),
       .playing
     )

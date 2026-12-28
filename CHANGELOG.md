@@ -6,12 +6,27 @@ All notable user-facing changes to Keep3 are recorded here.
 
 ### Added
 
+- In Automatic mode, each player has its own expanded page. Swipe down
+  or middle-click to cycle through players and other components. Browsing
+  keeps the macOS Now Playing target and media keys unchanged. The compact
+  view and the calendar pair follow the primary player. Click Play on
+  another page to start that player and follow its Now Playing session.
+  Players with track navigation show Previous and Next on their own pages.
+- Press Space while hovering over an expanded player to play or pause.
+  Moving the pointer away or closing the player releases the shortcut.
+- Keep3 can pause the original player when another app starts audio or a
+  call begins. This is on by default in Now Playing. If the new app takes
+  over system playback controls, optional Accessibility access lets Keep3
+  use the original player's Pause menu item. Resume playback manually.
 - A silver Bose QuietComfort 35 II model and hardware-based identification
   for renamed headphones. Preview a connected headset with its actual
   battery reading directly from Devices & Battery.
 
 ### Fixed
 
+- Play can resume the displayed player when an empty QuickTime window
+  still owns the media keys. Repeated clicks while the button is waiting
+  for a state change no longer cancel each other out.
 - Menu bar collection rechecks the current app bundle after an update or
   move. When pinned icons already form a separate group, Keep3 can restore
   the boundary using its own divider without dragging the icons.
