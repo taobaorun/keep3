@@ -12,6 +12,9 @@ All notable user-facing changes to Keep3 are recorded here.
 
 ### Fixed
 
+- Menu bar collection rechecks the current app bundle after an update or
+  move. When pinned icons already form a separate group, Keep3 can restore
+  the boundary using its own divider without dragging the icons.
 - Single-battery headphones now show the reported overall charge. Unused ear
   and case slots no longer replace it with zero or trigger a false warning.
 - Rotating device previews use a single Core Animation texture and avoid

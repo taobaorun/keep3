@@ -14,10 +14,7 @@ struct StatusWindow: Identifiable, Equatable {
 
   var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
 
-  static func current() -> [Self] {
-    let windows =
-      CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], 0)
-      as? [[String: Any]] ?? []
+  static func decode(_ windows: [[String: Any]]) -> [Self] {
     let layer = Int(CGWindowLevelForKey(.statusWindow))
     return windows.compactMap { row in
       guard row[kCGWindowLayer as String] as? Int == layer,
@@ -79,6 +76,11 @@ struct StatusWindow: Identifiable, Equatable {
     return max(0, display.maxX - lastApp.frame.maxX)
   }
 
+  func isHiddenCopy(of known: Self) -> Bool {
+    !visible && !known.visible && id != known.id && pid == known.pid && frame == known.frame
+      && title == known.title
+  }
+
   func matches(_ other: Self) -> Bool {
     id == other.id && pid == other.pid
       && (title.isEmpty || other.title.isEmpty || title == other.title)
@@ -97,7 +99,8 @@ struct MenuBarIcon: Identifiable {
 @MainActor
 final class MenuBarStore: NSObject, ObservableObject {
   enum Mode { case inactive, waiting, checking, hidden, unavailable }
-  var onUnavailable: (() -> Void)?
+  var onAvailabilityChange: (() -> Void)?
+  @Published private(set) var problem: MenuBarMonitor.Problem?
   @Published private(set) var mode: Mode = .inactive
   @Published private(set) var icons: [MenuBarIcon] = []
   @Published private(set) var applicationPage = 0
@@ -115,14 +118,41 @@ final class MenuBarStore: NSObject, ObservableObject {
   private let preservingExisting: Bool
   private var movement: Task<Void, Never>?
   private var surfaceAvailable = false
-  private var observation: Task<Void, Never>?
+  private var observation: NSKeyValueObservation?
+  private let reader: MenuBarWindowReader
+  private let divider: any MenuBarDivider
+  private let timer: any AppTimerScheduling
+  private let now: () -> ContinuousClock.Instant
+  private var monitor = MenuBarMonitor()
+  private var enabled = false
+  private var scheduled: (any AppTimerCancellation)?
+  private var refresh: Task<Void, Never>?
+  private var lastCovered: [StatusWindow] = []
+  private var inventory: [StatusWindow] = []
+  private var revision: UInt64 = 0
+  private var attemptedAlignment = false
+  private var applicationRefreshPending = false
+  private let observeWorkspace: Bool
+  private var canScan: Bool { enabled && surfaceAvailable }
+
   private let log = Logger(subsystem: "dev.keep3.Keep3", category: "MenuBar")
   private var lastAccess: Bool?
   private var controlNames: [CGWindowID: String] = [:]
   private var lookup: Task<Void, Never>?
   private var lookedUp: Set<CGWindowID> = []
 
-  init(defaults: UserDefaults = .standard, preservingExisting: Bool = false) {
+  init(
+    defaults: UserDefaults = .standard, preservingExisting: Bool = false,
+    reader: MenuBarWindowReader = MenuBarWindowReader(), divider: (any MenuBarDivider)? = nil,
+    timer: any AppTimerScheduling = TaskAppTimerScheduler(),
+    now: @escaping () -> ContinuousClock.Instant = { .now },
+    observeWorkspace: Bool = true
+  ) {
+    self.reader = reader
+    self.divider = divider ?? SystemMenuBarDivider(defaults: defaults)
+    self.timer = timer
+    self.now = now
+    self.observeWorkspace = observeWorkspace
     shortcut = ApplicationShortcutController(defaults: defaults)
     self.defaults = defaults
     self.preservingExisting =
@@ -146,94 +176,110 @@ final class MenuBarStore: NSObject, ObservableObject {
     persist(updated)
   }
 
-  private let autosave = "Keep3MenuBarDivider"
-  private var divider: NSStatusItem?
-  private var refresh: Task<Void, Never>?
-  private var lastCovered: [StatusWindow] = []
-  private var firstInvalidScan: ContinuousClock.Instant?
-  private var markerID: CGWindowID? {
-    guard let number = divider?.button?.window?.windowNumber, number > 0 else { return nil }
-    return CGWindowID(number)
-  }
-  private var positionKey: String { "NSStatusItem Preferred Position " + autosave }
-
   func setActive(_ active: Bool) {
-    guard active != (mode != .inactive) else { return }
-    if !active {
+    guard active != enabled else { return }
+    guard active else {
       stop()
       return
     }
-    checkPermissions()
-    if defaults.object(forKey: positionKey) == nil,
-      let distance = StatusWindow.initialPosition(
-        in: StatusWindow.current(), display: CGDisplayBounds(CGMainDisplayID()),
-        system: { pid in
-          NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.hasPrefix("com.apple.")
-            == true
-        })
-    {
-      defaults.set(Double(distance), forKey: positionKey)
-    }
-    let marker = NSStatusBar.system.statusItem(withLength: 1)
-    divider = marker
-    marker.autosaveName = autosave
+    enabled = true
     mode = surfaceAvailable ? .checking : .waiting
-    if surfaceAvailable { scheduleScan() }
-    // Pick up new menu extras even when the settings window is closed.
-    observation = Task { [weak self] in
-      while !Task.isCancelled {
-        do { try await Task.sleep(for: .seconds(10)) } catch { return }
-        if self?.surfaceAvailable == true { self?.refreshSettings() }
-      }
-    }
+    if surfaceAvailable { resume() }
   }
 
-  // The island may temporarily disappear during media changes, full screen,
-  // display reconfiguration, lock, or sleep. Keep the divider in place.
   func setSurfaceAvailable(_ available: Bool) {
     guard surfaceAvailable != available else { return }
     surfaceAvailable = available
-    shortcut.setEnabled(available && mode == .hidden)
-    if mode == .waiting && available { mode = .checking }
-    if mode == .checking && !available { mode = .waiting }
-    if available && divider != nil { scheduleScan() }
-    firstInvalidScan = nil
-    if !available {
-      movement?.cancel()
-      movement = nil
-      pendingKey = nil
+    guard enabled else { return }
+    if available {
+      resume()
+    } else {
+      suspend()
+      if mode == .checking { mode = .waiting }
     }
   }
 
-  func stop() {
+  private func resume() {
+    if mode == .waiting { mode = .checking }
+    if observeWorkspace {
+      // NSWorkspace launch notifications omit LSUIElement and background apps.
+      observation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+        Task { @MainActor in self?.applicationsChanged() }
+      }
+    }
+    schedule(after: 0.45)
+  }
+
+  private func cancelScan() {
+    revision &+= 1
+    applicationRefreshPending = false
+    scheduled?.cancel()
+    scheduled = nil
+    refresh?.cancel()
+    refresh = nil
+  }
+
+  private func cancelMove() {
+    movement?.cancel()
+    movement = nil
+    pendingKey = nil
+  }
+
+  private func suspend() {
     shortcut.setEnabled(false)
+    observation = nil
+    cancelScan()
+    cancelMove()
     lookup?.cancel()
     lookup = nil
     lookedUp = []
     controlNames = [:]
-    movement?.cancel()
-    movement = nil
-    observation?.cancel()
-    observation = nil
-    failedIDs = []
-    pendingKey = nil
-    choices = []
-    unidentifiedControls = false
-    refresh?.cancel()
-    refresh = nil
-    lastCovered = []
-    firstInvalidScan = nil
-    if let divider {
-      // AppKit may clear the autosaved position on removal. Preserve only
-      // our own divider position, never change another app's preferences.
-      let position = defaults.object(forKey: positionKey)
-      NSStatusBar.system.removeStatusItem(divider)
-      if let position { defaults.set(position, forKey: positionKey) }
-    }
-    divider = nil
-    icons = []
-    applicationPage = 0
+    monitor.invalidate()
+    inventory = []
+  }
+
+  func stop() {
+    enabled = false
+    suspend()
+    divider.remove()
+    attemptedAlignment = false
+    monitor = MenuBarMonitor()
+    problem = nil
+    clearInventory()
     mode = .inactive
+  }
+
+  private func clearInventory() {
+    inventory = []
+    lastCovered = []
+    if !failedIDs.isEmpty { failedIDs = [] }
+    if !choices.isEmpty { choices = [] }
+    if !icons.isEmpty { icons = [] }
+    if unidentifiedControls { unidentifiedControls = false }
+    if applicationPage != 0 { applicationPage = 0 }
+  }
+
+  func layoutChanged() {
+    guard canScan else { return }
+    cancelMove()
+    monitor.invalidate()
+    schedule(after: 0.45)
+  }
+
+  func applicationsChanged() {
+    // Coalesce from the first event so continuous helper churn cannot
+    // indefinitely postpone verification or cancel an in-flight repair.
+    guard canScan, pendingKey == nil, !applicationRefreshPending else { return }
+    schedule(after: 0.65)
+    applicationRefreshPending = true
+  }
+
+  func reorganize() {
+    guard canScan else { return }
+    attemptedAlignment = false
+    failedIDs = []
+    lookedUp = []
+    layoutChanged()
   }
 
   func checkPermissions() {
@@ -281,7 +327,7 @@ final class MenuBarStore: NSObject, ObservableObject {
   }
 
   private func applyNextChange() {
-    guard mode == .hidden, surfaceAvailable, firstInvalidScan == nil, pendingKey == nil,
+    guard mode == .hidden, canScan, monitor.canProbe(at: now()), pendingKey == nil,
       accessibility,
       NSEvent.pressedMouseButtons == 0,
       NSEvent.modifierFlags.intersection([.command, .control, .shift, .option]).isEmpty,
@@ -289,31 +335,35 @@ final class MenuBarStore: NSObject, ObservableObject {
     else { return }
     let item = choice.icon.window
     let collect = rules.desired(choice)
+    let plan = currentRow(inventory)?.move(of: item, collect: collect)
+    let ids = inventory.map(\.id)
+    cancelScan()
     pendingKey = choice.key
     movement = Task { [weak self] in
       // Coalesce fast edits and wait for the settings mouse-up.
       do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
       guard let self, self.mode == .hidden, !Task.isCancelled else { return }
       var dispatched = false
-      if self.firstInvalidScan == nil, self.rules.desired(choice) == collect,
-        let plan = self.currentRow()?.move(of: item, collect: collect)
-      {
-        dispatched = await plan.perform()
+      if self.rules.desired(choice) == collect, let plan {
+        dispatched = await plan.perform(using: self.reader)
       }
-      guard !Task.isCancelled, self.mode == .hidden else { return }
       if dispatched {
-        // A menu can update asynchronously on each monitor. Require two
-        // consistent samples before considering the change complete.
+        // Confirm only against known IDs during a drag. The final commit
+        // still requires a fresh complete inventory.
         var matched = false
         for _ in 0..<12 {
           do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
-          let current = self.currentRow()?.side(of: item) == collect
-          if current && matched { break }
-          matched = current
+          let windows = await self.reader.windows(ids: ids)
+          guard !Task.isCancelled else { return }
+          let match = self.currentRow(windows)?.side(of: item) == collect
+          if matched && match { break }
+          matched = match
         }
       }
-      self.scan(completingMove: true)
-      if self.rules.desired(choice) == collect,
+      guard !Task.isCancelled else { return }
+      await self.scan(probe: false)
+      guard !Task.isCancelled else { return }
+      if self.rules.desired(choice) == collect, self.monitor.canProbe(at: self.now()),
         !self.rules.confirmed(choice, collect: collect, after: self.choices)
       {
         self.failedIDs.insert(item.id)
@@ -327,47 +377,110 @@ final class MenuBarStore: NSObject, ObservableObject {
   }
 
   func refreshSettings() {
-    checkPermissions()
-    if divider != nil { scan() }
+    guard canScan, pendingKey == nil else { return }
+    schedule(after: 0.1)
   }
 
-  private func currentRow(_ windows: [StatusWindow] = StatusWindow.current()) -> MenuBarRow? {
-    guard let markerID else { return nil }
-    return MenuBarRow.locate(in: windows, id: markerID, pid: getpid(), title: autosave)
+  private func currentRow(_ windows: [StatusWindow]) -> MenuBarRow? {
+    guard let id = divider.id else { return nil }
+    return MenuBarRow.locate(
+      in: windows, id: id, pid: getpid(), title: SystemMenuBarDivider.name, previous: lastCovered)
   }
 
-  private func scheduleScan() {
-    refresh?.cancel()
-    refresh = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-      self?.scan()
+  // One cancellable deadline for UI, workspace changes, recovery and maintenance.
+  private func schedule(after delay: TimeInterval, probe: Bool = false) {
+    guard canScan else { return }
+    cancelScan()
+    let scheduledRevision = revision
+    scheduled = timer.schedule(after: delay) { [weak self] in
+      guard let self, self.canScan, self.revision == scheduledRevision else { return }
+      self.scheduled = nil
+      self.refresh = Task { [weak self] in
+        guard let self, !Task.isCancelled else { return }
+        await self.scan(probe: probe)
+      }
     }
   }
 
-  private func invalidScan() {
-    // WindowServer can deliver partial snapshots during a drag or screen change.
-    // Never toggle the divider on a single sample or repeatedly try to hide it.
-    let start = firstInvalidScan ?? .now
-    firstInvalidScan = start
-    if start.duration(to: .now) < .seconds(2) {
-      scheduleScan()
-    } else {
-      stop()
-      mode = .unavailable
-      onUnavailable?()
-      log.notice("Menu bar ownership could not be verified. Keeping native icons visible.")
-    }
-  }
-
-  private func scan(completingMove: Bool = false) {
-    guard surfaceAvailable, divider != nil, pendingKey == nil || completingMove else { return }
-    let snapshot = StatusWindow.current()
-    guard let row = currentRow(snapshot),
-      mode == .checking || row.marker.frame.width >= MenuBarMove.minimumDividerWidth
-    else {
-      invalidScan()
+  private func invalidScan(_ reason: MenuBarMonitor.Problem, unresolved item: StatusWindow? = nil) {
+    guard case .reveal(_, let delay) = monitor.invalid(reason, at: now()) else {
+      schedule(after: 0.4)
       return
     }
+    if problem != reason, let item {
+      let bundle = NSRunningApplication(processIdentifier: item.pid)?.bundleIdentifier
+      let cause: String
+      if bundle?.isEmpty != false {
+        cause = "missing owner"
+      } else if bundle?.hasPrefix("com.apple.") == true {
+        cause = "system item"
+      } else {
+        cause = "app target"
+      }
+      log.notice(
+        "Unresolved menu bar item: \(cause, privacy: .public), window: \(item.id, privacy: .public)"
+      )
+    }
+    reveal(reason, after: delay)
+  }
+
+  private func reveal(_ reason: MenuBarMonitor.Problem, after delay: TimeInterval) {
+    let previous = problem
+    if reason == .missingDivider || reason == .collapsedDivider {
+      divider.remove()
+    } else {
+      divider.setWide(false)
+    }
+    shortcut.setEnabled(false)
+    clearInventory()
+    let changed = mode != .unavailable
+    if previous != reason {
+      problem = reason
+      log.notice("Menu bar temporarily visible: \(reason.rawValue, privacy: .public)")
+    }
+    if changed {
+      mode = .unavailable
+      onAvailabilityChange?()
+    }
+    schedule(after: delay)
+  }
+
+  private func scan(probe: Bool) async {
+    guard canScan, !Task.isCancelled else { return }
+    if !divider.installed {
+      let windows = await reader.windows()
+      guard canScan, !Task.isCancelled else { return }
+      guard !windows.isEmpty else {
+        invalidScan(.incompleteRow)
+        return
+      }
+      divider.install(using: windows)
+      schedule(after: 0.25)
+      return
+    }
+    let cached = probe && monitor.canProbe(at: now()) ? inventory : []
+    let id = divider.id
+    let sample = await reader.inventory(marker: id, cached: cached, previous: lastCovered)
+    guard canScan, !Task.isCancelled else { return }
+    guard id == divider.id else {
+      invalidScan(.missingDivider)
+      return
+    }
+    guard let sample else {
+      schedule(after: MenuBarMonitor.heartbeat, probe: true)
+      applyNextChange()
+      return
+    }
+    guard let row = sample.row else {
+      invalidScan(.missingDivider)
+      return
+    }
+    if monitor.wide && row.marker.frame.width < MenuBarMove.minimumDividerWidth {
+      invalidScan(.collapsedDivider)
+      return
+    }
+    checkPermissions()
+    let snapshot = sample.windows
     let windows = row.left + row.right
     let leftIDs = Set(row.left.map(\.id))
     let owners = Dictionary(grouping: windows, by: \.pid)
@@ -410,25 +523,56 @@ final class MenuBarStore: NSObject, ObservableObject {
     let unidentified = !unnamed.isEmpty
     if unidentifiedControls != unidentified { unidentifiedControls = unidentified }
     if accessibility && unidentified { resolveSystemNames(unnamed) }
+    // Realign at most once per installation/recovery. Removing and adding
+    // our own narrow item does not require dragging another app's icon.
+    let unknown = row.left.first { !openable.contains($0.id) }
+    if !monitor.wide, !attemptedAlignment, rules.initialized, !accessibility || unknown != nil,
+      let distance = preferredPosition(for: row, choices: next)
+    {
+      attemptedAlignment = true
+      monitor.invalidate()
+      divider.reposition(to: distance)
+      schedule(after: 0.25)
+      return
+    }
+    if let unknown {
+      invalidScan(.unknownOwner, unresolved: unknown)
+      return
+    }
     guard
       row.canCover(
         windows: snapshot, display: CGDisplayBounds(CGMainDisplayID()),
         previous: lastCovered, canOpen: { openable.contains($0.id) })
     else {
-      invalidScan()
+      invalidScan(.incompleteRow)
       return
     }
-    lastCovered = row.left
-    firstInvalidScan = nil
-    if mode == .checking {
-      // No application is hidden until its destination has been resolved.
+    switch monitor.valid(row, at: now()) {
+    case .sample:
+      schedule(after: 0.25)
+      return
+    case .widen:
+      lastCovered = row.left
       updateIcons(row.left)
-      divider?.length = MenuBarMove.dividerLength
-      mode = .hidden
-      shortcut.setEnabled(surfaceAvailable)
-      scheduleScan()
+      divider.setWide(true)
+      schedule(after: 0.25)
       return
+    case .reveal(let reason, let delay):
+      reveal(reason, after: delay)
+      return
+    case .accept:
+      break
     }
+    attemptedAlignment = false
+    lastCovered = row.left
+    inventory = snapshot
+    let recovered = mode == .unavailable
+    if mode != .hidden {
+      mode = .hidden
+      log.notice("Menu bar collection verified, hidden items: \(row.left.count, privacy: .public)")
+    }
+    if problem != nil { problem = nil }
+    shortcut.setEnabled(true)
     if next.map(\.icon.window) != choices.map(\.icon.window)
       || next.map(\.key) != choices.map(\.key)
       || next.map(\.collected) != choices.map(\.collected)
@@ -436,14 +580,31 @@ final class MenuBarStore: NSObject, ObservableObject {
       choices = next
     }
     updateIcons(row.left)
+    if recovered {
+      log.notice("Menu bar collection restored")
+      onAvailabilityChange?()
+    }
+    schedule(after: MenuBarMonitor.heartbeat, probe: true)
     guard !next.isEmpty, pendingKey == nil else { return }
     var updated = rules
     updated.learn(next, preservingExisting: preservingExisting)
     persist(updated)
     if !failedIDs.isEmpty {
-      failedIDs.formIntersection(next.filter { rules.desired($0) != $0.collected }.map(\.id))
+      let remaining = failedIDs.intersection(
+        next.filter { rules.desired($0) != $0.collected }.map(\.id))
+      if remaining != failedIDs { failedIDs = remaining }
     }
     applyNextChange()
+  }
+
+  private func preferredPosition(for row: MenuBarRow, choices: [MenuBarChoice]) -> CGFloat? {
+    var display = CGDirectDisplayID()
+    var count: UInt32 = 0
+    guard CGGetDisplaysWithPoint(row.marker.center, 1, &display, &count) == .success,
+      count == 1
+    else { return nil }
+    let desired = Dictionary(uniqueKeysWithValues: choices.map { ($0.id, rules.desired($0)) })
+    return row.preferredDividerPosition(in: CGDisplayBounds(display), collecting: desired)
   }
 
   // Window titles are sometimes unavailable without Screen Recording.
@@ -458,7 +619,7 @@ final class MenuBarStore: NSObject, ObservableObject {
       guard !Task.isCancelled, let self else { return }
       self.lookup = nil
       self.controlNames.merge(names) { _, new in new }
-      if !names.isEmpty { self.scan() }
+      if !names.isEmpty { self.refreshSettings() }
     }
   }
 
@@ -500,7 +661,8 @@ final class MenuBarStore: NSObject, ObservableObject {
       let key = system?.name ?? (bundle.isEmpty ? String(window.pid) : bundle)
       guard seen.insert(key).inserted else { return nil }
       let previous = icons.first { $0.window.matches(window) }
-      let application = app?.bundleURL.flatMap(ApplicationDestination.applicationURL(for:))
+      let application = (app?.executableURL ?? app?.bundleURL)
+        .flatMap(ApplicationDestination.applicationURL(for:))
       let artwork =
         previous?.fallback ?? application.map { NSWorkspace.shared.icon(forFile: $0.path) }
         ?? app?.icon
@@ -514,17 +676,18 @@ final class MenuBarStore: NSObject, ObservableObject {
   }
 
   private static func launchableApplication(_ owner: NSRunningApplication) -> URL? {
-    guard !owner.isTerminated, let bundle = owner.bundleURL,
-      let app = ApplicationDestination.applicationURL(for: bundle),
-      let executable = Bundle(url: app)?.executableURL,
-      FileManager.default.isExecutableFile(atPath: executable.path)
-    else { return nil }
-    return app
+    guard !owner.isTerminated, let bundleID = owner.bundleIdentifier else { return nil }
+    return ApplicationDestination.launchableURL(
+      bundleID: bundleID, bundle: owner.bundleURL, executable: owner.executableURL)
   }
 
-  func destination(for icon: MenuBarIcon) -> ApplicationDestination? {
-    guard mode == .hidden, let current = icons.first(where: { $0.window.matches(icon.window) }),
-      currentRow()?.side(of: icon.window) == true,
+  func destination(for icon: MenuBarIcon) async -> ApplicationDestination? {
+    guard canScan, mode == .hidden else { return nil }
+    let marker = divider.id
+    let sample = await reader.inventory(marker: marker, previous: lastCovered)
+    guard !Task.isCancelled, marker == divider.id, canScan, mode == .hidden,
+      let current = icons.first(where: { $0.window.matches(icon.window) }),
+      sample?.row?.side(of: icon.window) == true,
       let owner = NSRunningApplication(processIdentifier: icon.window.pid), !owner.isTerminated
     else { return nil }
     if let pane = current.pane { return .settings(pane) }
@@ -576,6 +739,33 @@ enum ApplicationDestination: Equatable {
       current.deleteLastPathComponent()
     }
     return application
+  }
+
+  /// An updater can move the whole app, or replace its executable in place.
+  /// Bundle(url:) caches the old executable name for the life of this process.
+  /// Use the running path when available and read the current package metadata.
+  static func launchableURL(bundleID: String, bundle: URL?, executable: URL?) -> URL? {
+    guard !bundleID.isEmpty,
+      let app = executable.flatMap(applicationURL(for:)) ?? bundle.flatMap(applicationURL(for:)),
+      let info = CFBundleCopyInfoDictionaryForURL(app as CFURL) as? [String: Any],
+      let appID = info["CFBundleIdentifier"] as? String, !appID.isEmpty,
+      let name = info["CFBundleExecutable"] as? String, !name.isEmpty,
+      name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0)
+    else { return nil }
+    if appID != bundleID {
+      // A login item can own a status icon on behalf of its containing app.
+      // Verify the helper too, never pick a similarly named installed copy.
+      guard let bundle, bundle.standardizedFileURL.path != app.path,
+        applicationURL(for: bundle)?.path == app.path,
+        let nested = CFBundleCopyInfoDictionaryForURL(bundle as CFURL) as? [String: Any],
+        nested["CFBundleIdentifier"] as? String == bundleID
+      else { return nil }
+    }
+    let entry = app.appendingPathComponent("Contents/MacOS").appendingPathComponent(name)
+    guard FileManager.default.isExecutableFile(atPath: entry.path),
+      (try? entry.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    else { return nil }
+    return app
   }
 
   @MainActor

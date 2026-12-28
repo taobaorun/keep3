@@ -15,6 +15,7 @@ struct MenuBarSettings: View {
       unidentifiedControls: store.unidentifiedControls,
       shortcut: store.shortcut, rules: store.rules, pendingKey: store.pendingKey,
       failedIDs: store.failedIDs,
+      problem: store.problem, onReorganize: store.reorganize,
       onChange: { choice, enabled in store.setCollected(enabled, for: choice) },
       onAccessibility: {
         if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) {
@@ -31,11 +32,7 @@ struct MenuBarSettings: View {
       if preferences.options.collectMenuBar { store.refreshSettings() }
     }
     .task(id: preferences.options.collectMenuBar) {
-      guard preferences.options.collectMenuBar else { return }
-      while !Task.isCancelled {
-        store.refreshSettings()
-        do { try await Task.sleep(for: .seconds(2)) } catch { return }
-      }
+      if preferences.options.collectMenuBar { store.refreshSettings() }
     }
   }
 
@@ -53,6 +50,8 @@ struct MenuBarOptionsView: View {
   let rules: MenuBarRules
   let pendingKey: String?
   let failedIDs: Set<CGWindowID>
+  var problem: MenuBarMonitor.Problem? = nil
+  var onReorganize: (() -> Void)? = nil
   let onChange: (MenuBarChoice, Bool) -> Void
   let onAccessibility: () -> Void
   let onCapture: () -> Void
@@ -98,15 +97,27 @@ struct MenuBarOptionsView: View {
         }.padding(8)
       }
       if enabled {
-        if mode == .unavailable {
-          Label("无法确认图标归属，已保留在菜单栏。", systemImage: "info.circle")
-            .font(.callout).foregroundStyle(.secondary)
-        } else if mode == .checking {
+        if let onReorganize, mode == .unavailable || mode == .hidden {
+          HStack {
+            if mode == .unavailable {
+              Label(
+                (problem?.message ?? "暂时无法收纳") + "，图标已保留在菜单栏。将自动重试。",
+                systemImage: "info.circle")
+            } else {
+              Label("收纳正常", systemImage: "checkmark.circle")
+            }
+            Spacer()
+            Button("重新整理菜单栏", action: onReorganize)
+              .accessibilityIdentifier("settings.menuBar.reorganize")
+          }
+          .font(.callout).foregroundStyle(.secondary)
+        }
+        if mode == .checking {
           ProgressView("正在识别菜单栏图标").controlSize(.small)
         } else if mode == .inactive || mode == .waiting {
           Label("灵动岛暂未显示。显示重点或播放音乐后，即可调整图标。", systemImage: "info.circle")
             .font(.callout).foregroundStyle(.secondary)
-        } else {
+        } else if mode == .hidden {
           if !accessibility {
             permission(
               symbol: "accessibility", title: "移动图标需要辅助功能权限",

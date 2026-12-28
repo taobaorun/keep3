@@ -134,6 +134,7 @@
 		23C286D37B8AD735298DC610 /* ApplicationShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDC79ED2C3213210460AA384 /* ApplicationShortcut.swift */; };
 		3D3A41C034529DF1BD0F5657 /* MenuBarStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C879E7B79C8488353AD3903C /* MenuBarStore.swift */; };
 		C32BF795970AB0D7965D09E0 /* MenuBarPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30D5C5584ABA52D6A988376 /* MenuBarPlacement.swift */; };
+		D3A48DD1B60D4B33AD729BE1 /* MenuBarMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78719E1EC8FB40F1BB74D471 /* MenuBarMonitor.swift */; };
 		562A7AAFBDEA084DCA12E302 /* IslandActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB89223F1B3865E156DBE7F1 /* IslandActivityViews.swift */; };
 		C55DCBDA3B1DE2DD3582760E /* IslandEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD9FE05663A4C2AA3041F7DA /* IslandEnvironment.swift */; };
 		15F3ED1CB8238D5A6696345D /* IslandPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA85D2E4A28F4CE315305AFD /* IslandPresentation.swift */; };
@@ -359,6 +360,7 @@
 		BDC79ED2C3213210460AA384 /* ApplicationShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationShortcut.swift; sourceTree = "<group>"; };
 		C879E7B79C8488353AD3903C /* MenuBarStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarStore.swift; sourceTree = "<group>"; };
 		E30D5C5584ABA52D6A988376 /* MenuBarPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPlacement.swift; sourceTree = "<group>"; };
+		78719E1EC8FB40F1BB74D471 /* MenuBarMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarMonitor.swift; sourceTree = "<group>"; };
 		EB89223F1B3865E156DBE7F1 /* IslandActivityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandActivityViews.swift; sourceTree = "<group>"; };
 		FD9FE05663A4C2AA3041F7DA /* IslandEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandEnvironment.swift; sourceTree = "<group>"; };
 		BA85D2E4A28F4CE315305AFD /* IslandPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPresentation.swift; sourceTree = "<group>"; };
@@ -621,6 +623,7 @@
 				BDC79ED2C3213210460AA384 /* ApplicationShortcut.swift */,
 				C879E7B79C8488353AD3903C /* MenuBarStore.swift */,
 				E30D5C5584ABA52D6A988376 /* MenuBarPlacement.swift */,
+				78719E1EC8FB40F1BB74D471 /* MenuBarMonitor.swift */,
 				EB89223F1B3865E156DBE7F1 /* IslandActivityViews.swift */,
 				FD9FE05663A4C2AA3041F7DA /* IslandEnvironment.swift */,
 				BA85D2E4A28F4CE315305AFD /* IslandPresentation.swift */,
@@ -1103,6 +1106,7 @@
 				23C286D37B8AD735298DC610 /* ApplicationShortcut.swift in Sources */,
 				3D3A41C034529DF1BD0F5657 /* MenuBarStore.swift in Sources */,
 				C32BF795970AB0D7965D09E0 /* MenuBarPlacement.swift in Sources */,
+				D3A48DD1B60D4B33AD729BE1 /* MenuBarMonitor.swift in Sources */,
 				562A7AAFBDEA084DCA12E302 /* IslandActivityViews.swift in Sources */,
 				C55DCBDA3B1DE2DD3582760E /* IslandEnvironment.swift in Sources */,
 				15F3ED1CB8238D5A6696345D /* IslandPresentation.swift in Sources */,

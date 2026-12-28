@@ -108,15 +108,31 @@ struct MenuBarRow {
   let left: [StatusWindow]
   let right: [StatusWindow]
 
-  init(marker: StatusWindow, windows: [StatusWindow]) {
+  init(marker: StatusWindow, windows: [StatusWindow], previous: [StatusWindow] = []) {
     self.marker = marker
-    left = StatusWindow.left(of: marker, in: windows)
-    right = StatusWindow.adjacent(to: marker, in: windows, left: false)
+    // When the divider widens, a parked mirror can land at exactly the
+    // same coordinates as the original window. WindowServer order is not
+    // identity. Keep the verified ID only if it is still in this snapshot.
+    let known = windows.filter { window in
+      !window.visible && previous.contains(where: window.matches)
+    }
+    let candidates =
+      known.isEmpty
+      ? windows
+      : windows.filter { window in
+        !known.contains { window.isHiddenCopy(of: $0) }
+          || known.contains(where: window.matches)
+      }
+    left = StatusWindow.left(of: marker, in: candidates)
+    right = StatusWindow.adjacent(to: marker, in: candidates, left: false)
   }
 
   // A status item ID alone is insufficient on systems where Control Center
   // owns every item. Never infer an application's identity from geometry.
-  static func locate(in windows: [StatusWindow], id: CGWindowID, pid: pid_t, title: String)
+  static func locate(
+    in windows: [StatusWindow], id: CGWindowID, pid: pid_t, title: String,
+    previous: [StatusWindow] = []
+  )
     -> Self?
   {
     let own = windows.filter { $0.pid == pid }
@@ -124,7 +140,7 @@ struct MenuBarRow {
       let marker = own.first(where: { $0.id == id })
         ?? own.first(where: { $0.title == title && !$0.title.isEmpty })
     else { return nil }
-    return Self(marker: marker, windows: windows)
+    return Self(marker: marker, windows: windows, previous: previous)
   }
 
   // A spacer hides the entire left side. Reject partial inventories, including
@@ -144,7 +160,13 @@ struct MenuBarRow {
         window.frame.width < 700
       else { continue }
       if narrow && window.visible && display.contains(window.center) { return false }
-      if !narrow && !window.visible && marker.frame.minX - window.frame.maxX <= 32 { return false }
+      if !narrow && !window.visible && marker.frame.minX - window.frame.maxX <= 32 {
+        guard
+          left.contains(where: { item in
+            window.isHiddenCopy(of: item) && previous.contains(where: item.matches)
+          })
+        else { return false }
+      }
     }
     return true
   }
@@ -153,6 +175,33 @@ struct MenuBarRow {
     if left.contains(where: source.matches) { return true }
     if right.contains(where: source.matches) { return false }
     return nil
+  }
+
+  /// A saved distance can land on the wrong side of an icon when the system
+  /// cluster changes width. Only move our narrow divider when one cut suffices.
+  func preferredDividerPosition(
+    in display: CGRect, collecting decisions: [CGWindowID: Bool]
+  ) -> CGFloat? {
+    guard marker.visible, marker.frame.width < MenuBarMove.minimumDividerWidth,
+      display.contains(marker.center), !decisions.isEmpty
+    else { return nil }
+    let row = left + right
+    let prefix = row.prefix { decisions[$0.id] == true }
+    guard !prefix.isEmpty, prefix.count != left.count,
+      !row.dropFirst(prefix.count).contains(where: { decisions[$0.id] == true })
+    else { return nil }
+    let current = display.maxX - marker.frame.maxX
+    if prefix.count < left.count {
+      // Expose the suffix without moving any of its windows. Unknown
+      // neighbours must stay on the visible side of the divider.
+      return current + left.dropFirst(prefix.count).reduce(0) { $0 + $1.frame.width }
+    }
+    let distance =
+      current
+      - right.prefix(prefix.count - left.count).reduce(0) {
+        $0 + $1.frame.width
+      }
+    return distance >= 0 ? distance : nil
   }
 
   // The wide spacer must stay in place throughout a move. Its two edges
@@ -185,7 +234,8 @@ struct MenuBarMove: Equatable {
     guard let anchor = windows.first(where: divider.matches),
       anchor.frame == divider.frame
     else { return false }
-    return MenuBarRow(marker: anchor, windows: windows).move(of: source, collect: collect) == self
+    return MenuBarRow(marker: anchor, windows: windows, previous: [source]).move(
+      of: source, collect: collect) == self
   }
 
   @MainActor
@@ -211,10 +261,11 @@ struct MenuBarMove: Equatable {
   }
 
   @MainActor
-  func perform() async -> Bool {
+  func perform(using reader: MenuBarWindowReader) async -> Bool {
+    let snapshot = await reader.windows()
     guard AXIsProcessTrusted(), !Task.isCancelled, NSEvent.pressedMouseButtons == 0,
       NSEvent.modifierFlags.intersection([.command, .control, .shift, .option]).isEmpty,
-      isCurrent(in: StatusWindow.current())
+      isCurrent(in: snapshot)
     else { return false }
     // Keep the initial hit outside every display. Window identity determines
     // which status item receives it, including when the source is offscreen.
@@ -249,8 +300,8 @@ struct MenuBarMove: Equatable {
     // never a reason to expose the whole bar or send another mouse-down.
     for _ in 0..<12 {
       do { try await Task.sleep(for: .milliseconds(12)) } catch { return false }
-      let windows = StatusWindow.current()
-      guard let anchor = windows.first(where: divider.matches),
+      let windows = await reader.windows(ids: [source.id, divider.id])
+      guard !Task.isCancelled, let anchor = windows.first(where: divider.matches),
         anchor.frame.width >= Self.minimumDividerWidth,
         anchor.frame.minY == divider.frame.minY,
         anchor.frame.height == divider.frame.height

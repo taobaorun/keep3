@@ -293,9 +293,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self?.selectExpanded(.applications)
     }
     if liveSourcesEnabled {
-      preferences.island.menuBar.onUnavailable = { [weak self] in
+      preferences.island.menuBar.onAvailabilityChange = { [weak self] in
         guard let self else { return }
-        if self.expandedChoice == .applications {
+        if !self.applicationsAvailable && self.expandedChoice == .applications {
           self.dismissSurfaceNavigation()
         } else {
           self.renderSelectedSurface()
@@ -698,6 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       lockPresenter.refreshDisplays()
     }
     if event == .activeSpaceChanged || event == .displayConfigurationChanged {
+      if liveSourcesEnabled { preferences.island.menuBar.layoutChanged() }
       refreshIslandVisibility()
     }
     displayLifecycleCoordinator.handle(event)
@@ -2135,13 +2136,16 @@ extension AppDelegate {
   }
 
   private func openApplication(_ icon: MenuBarIcon) {
-    guard expandedChoice == .applications, isSurfaceAvailable, !isScreenLocked,
-      !lockPresenter.isPreviewing, islandOptions.collectMenuBar,
-      let target = preferences.island.menuBar.destination(for: icon)
-    else { return }
-    topSurfaceController.performActionWithoutRestoringPreviousApplication {
-      self.dismissSurfaceNavigation()
-      target.open()
+    Task { [weak self] in
+      guard let self, self.expandedChoice == .applications,
+        let target = await self.preferences.island.menuBar.destination(for: icon),
+        self.expandedChoice == .applications, self.isSurfaceAvailable, !self.isScreenLocked,
+        !self.lockPresenter.isPreviewing, self.applicationsAvailable
+      else { return }
+      self.topSurfaceController.performActionWithoutRestoringPreviousApplication {
+        self.dismissSurfaceNavigation()
+        target.open()
+      }
     }
   }
 
