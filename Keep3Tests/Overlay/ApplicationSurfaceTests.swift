@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import os
 
 @testable import Keep3
 
@@ -74,6 +75,36 @@ final class ApplicationSurfaceTests: XCTestCase {
       visible: false, name: "copy", title: "")
     let row = MenuBarRow(marker: marker, windows: [copy, window(1, 1381), window(2, 1413)])
     XCTAssertEqual(row.right.map(\.id), [1, 2])
+  }
+
+  func testParkedMirrorCannotReplaceVerifiedIconWhenTheDividerWidens() throws {
+    let original = window(90, 1047, pid: 61, width: 38)
+    let marker = window(1, -3636, pid: 77, width: 5016)
+    let hidden = window(90, -3952, pid: 61, width: 38)
+    let copy = window(42, -3952, pid: 61, width: 38)
+    let bridge = window(3, -3914, pid: 88, width: 278)
+    let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    for list in [[copy, hidden, marker, bridge], [hidden, copy, bridge, marker]] {
+      let row = try XCTUnwrap(
+        MenuBarRow.locate(
+          in: list, id: 1, pid: 77, title: "divider",
+          previous: [original]))
+      XCTAssertEqual(row.left.map(\.id), [90, 3])
+      XCTAssertTrue(
+        row.canCover(windows: list, display: display, previous: [original], canOpen: { _ in true }))
+      XCTAssertTrue(try XCTUnwrap(row.move(of: original, collect: false)).isCurrent(in: list))
+    }
+    let near = window(1, -3914, pid: 77, width: 5016)
+    for extra in [
+      copy, window(43, -3952, pid: 62, width: 38),
+      window(44, -3952, pid: 61, width: 38, title: "Another"),
+    ] {
+      let list = [extra, hidden, near]
+      let row = MenuBarRow(marker: near, windows: list, previous: [original])
+      XCTAssertEqual(
+        row.canCover(windows: list, display: display, previous: [original], canOpen: { _ in true }),
+        extra == copy)
+    }
   }
 
   func testCollectionRequiresOwnedMarkerAndCompleteLaunchableInventory() throws {
@@ -378,6 +409,30 @@ final class ApplicationSurfaceTests: XCTestCase {
     XCTAssertTrue(switches.allSatisfy { $0.isEnabled && $0.state == .on })
   }
 
+  func testRealignOnlyTheDividerWhenPinnedItemsAreAlreadyAdjacent() {
+    let marker = window(91, 1075, pid: 9292, width: 17)
+    let collected = window(11, 996, width: 32)
+    let pinned = window(12, 1028, width: 47)
+    let system = window(13, 1092, width: 33)
+    let row = MenuBarRow(marker: marker, windows: [collected, pinned, marker, system])
+    let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    XCTAssertEqual(
+      row.preferredDividerPosition(in: bounds, collecting: [11: true, 12: false]), 395)
+    XCTAssertEqual(row.preferredDividerPosition(in: bounds, collecting: [11: true]), 395)
+    XCTAssertNil(row.preferredDividerPosition(in: bounds, collecting: [11: true, 12: true]))
+    XCTAssertNil(row.preferredDividerPosition(in: bounds, collecting: [11: false, 12: true]))
+    XCTAssertNil(
+      row.preferredDividerPosition(in: bounds, collecting: [11: true, 12: false, 13: true]))
+    XCTAssertNil(
+      row.preferredDividerPosition(in: bounds.offsetBy(dx: 1440, dy: 0), collecting: [11: true]))
+    XCTAssertEqual(
+      row.preferredDividerPosition(
+        in: bounds, collecting: [11: true, 12: true, 13: true]), 315)
+    let wide = window(92, -3924, pid: 9292, width: 5016)
+    let parked = MenuBarRow(marker: wide, windows: [wide, system])
+    XCTAssertNil(parked.preferredDividerPosition(in: bounds, collecting: [13: true]))
+  }
+
   func testInitialDividerRetainsRightSideSystemItems() {
     let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
     let items = [
@@ -559,6 +614,94 @@ final class ApplicationSurfaceTests: XCTestCase {
     XCTAssertEqual(top, 2)
   }
 
+  func testStatusOwnerSurvivesReplacingAStaleBundleAndMovingTheRunningApp() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let url = root.appendingPathComponent("Player.app")
+    let replacement = root.appendingPathComponent("Update.app")
+    let moved = root.appendingPathComponent("新播放器.app")
+    let id = "dev.keep3.fixture.\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(at: root) }
+    func makeApp(at path: URL, name: String, version: String) throws -> URL {
+      let bin = path.appendingPathComponent("Contents/MacOS")
+      try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+      let plist = [
+        "CFBundleIdentifier": id, "CFBundleExecutable": name,
+        "CFBundleVersion": version, "CFBundlePackageType": "APPL",
+      ]
+      try PropertyListEncoder().encode(plist).write(
+        to: path.appendingPathComponent("Contents/Info.plist"))
+      let executable = bin.appendingPathComponent(name)
+      try Data().write(to: executable)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: executable.path)
+      return executable
+    }
+    let first = try makeApp(at: url, name: "Original", version: "1")
+    // Keep the original Bundle alive just as a long-running menu-bar process can.
+    let cached = try XCTUnwrap(Bundle(url: url))
+    XCTAssertEqual(cached.executableURL?.path, first.path)
+    XCTAssertEqual(
+      ApplicationDestination.launchableURL(bundleID: id, bundle: url, executable: first)?.path,
+      url.path)
+    _ = try makeApp(at: replacement, name: "Updated", version: "2")
+    try FileManager.default.removeItem(at: url)
+    try FileManager.default.moveItem(at: replacement, to: url)
+    let updated = url.appendingPathComponent("Contents/MacOS/Updated")
+    XCTAssertEqual(
+      ApplicationDestination.launchableURL(bundleID: id, bundle: url, executable: updated)?.path,
+      url.path)
+    XCTAssertEqual(
+      ApplicationDestination.launchableURL(bundleID: id, bundle: url, executable: nil)?.path,
+      url.path)
+    try FileManager.default.moveItem(at: url, to: moved)
+    let live = moved.appendingPathComponent("Contents/MacOS/Updated")
+    XCTAssertEqual(
+      ApplicationDestination.launchableURL(bundleID: id, bundle: url, executable: live)?.path,
+      moved.path)
+    XCTAssertNil(
+      ApplicationDestination.launchableURL(bundleID: id, bundle: url, executable: updated))
+    XCTAssertNil(
+      ApplicationDestination.launchableURL(bundleID: "other", bundle: moved, executable: live))
+    try FileManager.default.removeItem(at: live)
+    XCTAssertNil(
+      ApplicationDestination.launchableURL(bundleID: id, bundle: moved, executable: live))
+    withExtendedLifetime(cached) {}
+  }
+
+  func testEmbeddedStatusOwnerMustHaveAMatchingHelperAndLaunchableHost() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let host = root.appendingPathComponent("Host.app")
+    let helper = host.appendingPathComponent("Contents/Library/LoginItems/Agent.app")
+    func write(_ path: URL, id: String, name: String) throws {
+      let bin = path.appendingPathComponent("Contents/MacOS")
+      try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+      let info = ["CFBundleIdentifier": id, "CFBundleExecutable": name]
+      try PropertyListEncoder().encode(info).write(
+        to: path.appendingPathComponent("Contents/Info.plist"))
+    }
+    try write(host, id: "dev.keep3.host", name: "Host")
+    try write(helper, id: "dev.keep3.agent", name: "Agent")
+    let bin = host.appendingPathComponent("Contents/MacOS/Host")
+    let executable = helper.appendingPathComponent("Contents/MacOS/Agent")
+    func resolve() -> URL? {
+      ApplicationDestination.launchableURL(
+        bundleID: "dev.keep3.agent", bundle: helper,
+        executable: executable)
+    }
+    try Data().write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    XCTAssertNil(resolve())
+    try Data().write(to: bin)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+    XCTAssertEqual(resolve()?.path, host.path)
+    try write(helper, id: "dev.keep3.another", name: "Agent")
+    XCTAssertNil(resolve())
+    try write(helper, id: "dev.keep3.agent", name: "Agent")
+    try write(host, id: "dev.keep3.host", name: "../MacOS/Host")
+    XCTAssertNil(resolve())
+  }
+
   func testShortcutValidationAndLaunchTargets() throws {
     XCTAssertNil(ApplicationShortcut(key: 0, characters: "a", flags: []))
     XCTAssertNil(ApplicationShortcut(key: 0, characters: "A", flags: .shift))
@@ -579,5 +722,268 @@ final class ApplicationSurfaceTests: XCTestCase {
     XCTAssertEqual(
       MenuBarChoice.systemItem(bundle: "com.apple.TextInputMenuAgent", title: "")?.pane.rawValue,
       "com.apple.Keyboard-Settings.extension")
+  }
+}
+
+@MainActor
+private final class MenuBarTestClock: AppTimerScheduling {
+  final class Token: AppTimerCancellation {
+    var cancelled = false
+    func cancel() { cancelled = true }
+  }
+  var now = ContinuousClock.now
+  var next: (TimeInterval, Token, @MainActor () -> Void)?
+  var delay: TimeInterval? { next.flatMap { $0.1.cancelled ? nil : $0.0 } }
+
+  func schedule(after delay: TimeInterval, action: @escaping @MainActor () -> Void)
+    -> any AppTimerCancellation
+  {
+    let token = Token()
+    next = (delay, token, action)
+    return token
+  }
+
+  func advance() async throws {
+    let (delay, token, run) = try XCTUnwrap(next)
+    XCTAssertFalse(token.cancelled)
+    now += .seconds(delay)
+    next = nil
+    run()
+    let timeout = ContinuousClock.now + .seconds(2)
+    while next == nil && ContinuousClock.now < timeout { await Task.yield() }
+    XCTAssertNotNil(next)
+  }
+}
+
+@MainActor
+private final class TestDivider: MenuBarDivider {
+  struct Snapshot {
+    var wide = false
+    var missing = false
+    var gap = false
+    var unknown = false
+    var collapsed = false
+    var full = 0
+    var probes = 0
+    var onMain = false
+  }
+  let state = OSAllocatedUnfairLock(initialState: Snapshot())
+  var installed = false
+  var installs = 0
+  var id: CGWindowID? { installed ? 21 : nil }
+  func install(using windows: [StatusWindow]) {
+    installed = true
+    installs += 1
+  }
+  func reposition(to distance: CGFloat) { XCTFail("Unexpected divider move") }
+  func setWide(_ wide: Bool) { state.withLock { $0.wide = wide } }
+  func remove() {
+    setWide(false)
+    installed = false
+  }
+
+  func store(_ clock: MenuBarTestClock) -> MenuBarStore {
+    let reader = MenuBarWindowReader { [state] ids in
+      state.withLock { sample in
+        if ids == nil { sample.full += 1 } else { sample.probes += 1 }
+        sample.onMain = sample.onMain || Thread.isMainThread
+        if sample.missing { return [] }
+        let width: CGFloat = sample.wide && !sample.collapsed ? 5000 : 17
+        let marker = StatusWindow(
+          id: 21, pid: getpid(), frame: CGRect(x: 1200 - width, y: 0, width: width, height: 32),
+          visible: true, name: "", title: "")
+        if !sample.gap && !sample.unknown { return [marker] }
+        let orphan = StatusWindow(
+          id: 22, pid: 1_234_567,
+          frame: CGRect(x: 1200 - width - (sample.unknown ? 32 : 40), y: 0, width: 32, height: 32),
+          visible: !sample.wide, name: "", title: "")
+        return [marker, orphan]
+      }
+    }
+    return MenuBarStore(
+      defaults: UserDefaults(suiteName: "MenuBarMonitor.\\(UUID())")!,
+      reader: reader, divider: self, timer: clock, now: { clock.now }, observeWorkspace: false)
+  }
+}
+
+@MainActor
+final class MenuBarMonitorTests: XCTestCase {
+  private func start(_ store: MenuBarStore, _ clock: MenuBarTestClock) async throws {
+    store.setActive(true)
+    XCTAssertNil(clock.delay)
+    store.setSurfaceAvailable(true)
+    for _ in 0..<4 { try await clock.advance() }
+    XCTAssertEqual(store.mode, .hidden)
+  }
+
+  func testHourAtRestUsesIncrementalChecksAndRejectsStaleCallbacks() async throws {
+    let clock = MenuBarTestClock()
+    let divider = TestDivider()
+    let store = divider.store(clock)
+    defer { store.stop() }
+    try await start(store, clock)
+    let initial = divider.state.withLock { $0.full }
+    for _ in 0..<120 {
+      XCTAssertEqual(clock.delay, 30)
+      try await clock.advance()
+    }
+    let snapshot = divider.state.withLock { $0 }
+    XCTAssertEqual(snapshot.full - initial, 24)
+    XCTAssertEqual(snapshot.probes, 96)
+    XCTAssertFalse(snapshot.onMain)
+    let stale = try XCTUnwrap(clock.next?.2)
+    for _ in 0..<100 { store.applicationsChanged() }
+    stale()
+    try await clock.advance()
+    XCTAssertEqual(divider.state.withLock { $0.full }, snapshot.full + 1)
+    let pending = try XCTUnwrap(clock.next?.2)
+    store.setActive(false)
+    pending()
+    await Task.yield()
+    XCTAssertEqual(store.mode, .inactive)
+    XCTAssertNil(clock.delay)
+    XCTAssertFalse(divider.installed)
+    XCTAssertEqual(divider.state.withLock { $0.full }, snapshot.full + 1)
+  }
+
+  func testPersistentFailureRecoversWithoutRestartOrUserIntervention() async throws {
+    for missing in [false, true] {
+      let clock = MenuBarTestClock()
+      let divider = TestDivider()
+      let store = divider.store(clock)
+      defer { store.stop() }
+      var changes = [MenuBarStore.Mode]()
+      store.onAvailabilityChange = { changes.append(store.mode) }
+      try await start(store, clock)
+      divider.state.withLock {
+        $0.missing = missing
+        $0.gap = !missing
+      }
+      for _ in 0..<6 { try await clock.advance() }
+      XCTAssertEqual(store.mode, .unavailable)
+      XCTAssertEqual(store.problem, missing ? .missingDivider : .incompleteRow)
+      XCTAssertFalse(divider.state.withLock { $0.wide })
+      for delay in [3.0, 10, 30, 120, 120] {
+        XCTAssertEqual(clock.delay, delay)
+        try await clock.advance()
+      }
+      divider.state.withLock {
+        $0.missing = false
+        $0.gap = false
+      }
+      if missing { try await clock.advance() }
+      try await clock.advance()
+      XCTAssertFalse(divider.state.withLock { $0.wide })
+      try await clock.advance()
+      XCTAssertTrue(divider.state.withLock { $0.wide })
+      try await clock.advance()
+      XCTAssertEqual(store.mode, .hidden)
+      XCTAssertNil(store.problem)
+      XCTAssertEqual(changes, [.unavailable, .hidden])
+      XCTAssertEqual(divider.installs, missing ? 2 : 1)
+      store.onAvailabilityChange = nil
+    }
+  }
+
+  func testSleepAndScreenChangesDoNotAccumulateScansOrFailures() async throws {
+    let clock = MenuBarTestClock()
+    let divider = TestDivider()
+    let store = divider.store(clock)
+    defer { store.stop() }
+    try await start(store, clock)
+    for _ in 0..<100 {
+      divider.state.withLock { $0.missing = true }
+      store.layoutChanged()
+      try await clock.advance()
+      let stale = try XCTUnwrap(clock.next?.2)
+      store.setSurfaceAvailable(false)
+      let previous = divider.state.withLock { $0.full + $0.probes }
+      stale()
+      store.applicationsChanged()
+      store.refreshSettings()
+      store.layoutChanged()
+      clock.now += .seconds(1800)
+      await Task.yield()
+      XCTAssertNil(clock.delay)
+      XCTAssertEqual(previous, divider.state.withLock { $0.full + $0.probes })
+      store.setSurfaceAvailable(true)
+      divider.state.withLock { $0.missing = false }
+      try await clock.advance()
+      XCTAssertEqual(store.mode, .hidden)
+      XCTAssertEqual(clock.delay, 30)
+    }
+    XCTAssertEqual(divider.installs, 1)
+  }
+
+  func testOneHundredDisplayReconfigurationsCancelOldGeometry() async throws {
+    let clock = MenuBarTestClock()
+    let divider = TestDivider()
+    let store = divider.store(clock)
+    defer { store.stop() }
+    try await start(store, clock)
+    for _ in 0..<100 {
+      divider.state.withLock { $0.collapsed = true }
+      store.layoutChanged()
+      try await clock.advance()
+      let stale = try XCTUnwrap(clock.next?.2)
+      clock.now += .seconds(4)
+      store.layoutChanged()
+      stale()
+      divider.state.withLock { $0.collapsed = false }
+      try await clock.advance()
+      XCTAssertEqual(store.mode, .hidden)
+      XCTAssertEqual(clock.delay, 30)
+    }
+    XCTAssertEqual(divider.installs, 1)
+  }
+
+  func testUnknownItemIsNeverCoveredAndManualRefreshVerifiesBothLayouts() async throws {
+    let clock = MenuBarTestClock()
+    let divider = TestDivider()
+    let store = divider.store(clock)
+    defer { store.stop() }
+    divider.state.withLock { $0.unknown = true }
+    store.setActive(true)
+    store.setSurfaceAvailable(true)
+    for _ in 0..<7 {
+      try await clock.advance()
+      XCTAssertFalse(divider.state.withLock { $0.wide })
+    }
+    XCTAssertEqual(store.mode, .unavailable)
+    XCTAssertEqual(store.problem, .unknownOwner)
+    divider.state.withLock { $0.unknown = false }
+    store.reorganize()
+    try await clock.advance()
+    XCTAssertFalse(divider.state.withLock { $0.wide })
+    try await clock.advance()
+    XCTAssertTrue(divider.state.withLock { $0.wide })
+    divider.state.withLock { $0.collapsed = true }
+    try await clock.advance()
+    XCTAssertEqual(store.mode, .unavailable)
+    XCTAssertEqual(store.problem, .collapsedDivider)
+    XCTAssertFalse(divider.installed)
+    divider.state.withLock { $0.collapsed = false }
+    store.reorganize()
+    for _ in 0..<4 { try await clock.advance() }
+    XCTAssertEqual(store.mode, .hidden)
+    XCTAssertNil(store.problem)
+  }
+
+  func testManualRecoveryPreemptsLongBackoffAndDisableStopsRecovery() async throws {
+    let clock = MenuBarTestClock()
+    let divider = TestDivider()
+    let store = divider.store(clock)
+    defer { store.stop() }
+    try await start(store, clock)
+    divider.state.withLock { $0.missing = true }
+    for _ in 0..<9 { try await clock.advance() }
+    XCTAssertEqual(clock.delay, 120)
+    store.reorganize()
+    XCTAssertLessThan(try XCTUnwrap(clock.delay), 1)
+    store.setActive(false)
+    store.layoutChanged()
+    store.refreshSettings()
+    XCTAssertNil(clock.delay)
+    XCTAssertEqual(store.mode, .inactive)
   }
 }

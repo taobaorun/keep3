@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var browserFocusTask: Task<Void, Never>?
   private var calendarOpenTask: Task<Void, Never>?
   private let mediaPauseTimer = MediaPauseTimer()
+  private var mediaInterruptionTask: Task<Void, Never>?
   private var mediaLifecycleGeneration: UInt64 = 0
   private var isMediaSubscriptionStarting = false
   private var mediaApplicationLifecycleTask: Task<Void, Never>?
@@ -140,6 +141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
   private var expandedChoice: ExpandedSurfaceChoice?
+  // Player and pair share the same compact surface. Keep only an explicit
+  // page choice for this media session, never an automatic pairing.
+  private var selectedMediaPage: ExpandedSurfaceChoice?
   private var calendarPlan = CalendarAlertPlan()
   private let journey = IslandJourney()
   private let forecast = IslandForecastSource()
@@ -223,6 +227,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
   private lazy var mediaAdapter: any MediaSessionAdapter =
     makeMediaAdapter()
+  private lazy var playerBrowser: MediaPlayerBrowser = MediaPlayerBrowser(
+    adapter: mediaAdapter, onChange: { [weak self] in self?.renderSelectedSurface() })
+  private lazy var mediaInterruptions = MediaInterruptionCoordinator(
+    observer: CoreAudioActivityObserver(), scheduler: TaskAppTimerScheduler()
+  ) { [weak self] player in
+    self?.pauseForInterruption(player)
+  }
   private lazy var mediaSessionCoordinator = MediaSessionCoordinator {
     [weak self] snapshot in
     self?.handleMediaSnapshot(snapshot)
@@ -293,9 +304,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self?.selectExpanded(.applications)
     }
     if liveSourcesEnabled {
-      preferences.island.menuBar.onUnavailable = { [weak self] in
+      preferences.island.menuBar.onAvailabilityChange = { [weak self] in
         guard let self else { return }
-        if self.expandedChoice == .applications {
+        if !self.applicationsAvailable && self.expandedChoice == .applications {
           self.dismissSurfaceNavigation()
         } else {
           self.renderSelectedSurface()
@@ -588,6 +599,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } else if isScreenLocked, lockMediaSnapshot != nil {
       updateLockPlayback(lockMediaSnapshot)
     }
+    updatePlayerCatalog()
     surfaceModeCoordinator.updateMediaPolicy(mediaPreferences.sourcePolicy)
     surfaceModeCoordinator.updateMediaAppearance(mediaPreferences.appearance)
     mediaSurfaceInteractionModel.updatePreferences(
@@ -602,7 +614,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } else if activeMediaEpoch != nil || isMediaSubscriptionStarting {
       stopMediaSubscription()
     }
+    updateMediaInterruptions()
     updateMediaPauseTimer()
+  }
+
+  private var allowsMediaInterruptions: Bool {
+    liveSourcesEnabled && isSurfaceAvailable && !isScreenLocked
+      && mediaPreferences.isMediaFirstEnabled && mediaPreferences.pausesForOtherAudio
+  }
+
+  private func pauseForInterruption(_ player: MediaInterruptionCoordinator.Player) {
+    mediaInterruptionTask?.cancel()
+    mediaInterruptionTask = Task { @MainActor [weak self] in
+      guard let self, self.canPause(player) else { return }
+      if self.currentMediaSnapshot?.session.sessionID == player.target.sessionID,
+        await self.mediaAdapter.pauseForInterruption(player.target)
+      {
+        return
+      }
+      if self.canPause(player), let owner = self.currentMediaSnapshot,
+        let request = player.pauseAfterHandoff(
+          to: owner, source: self.mediaPreferences.playbackSource)
+      {
+        let result = await self.mediaAdapter.sendPlayerCommand(request)
+        // A rejected or timed-out request may already have reached the
+        // player. Only try the menu if no native command was sent.
+        if result != .unavailable { return }
+      }
+      guard self.canPause(player) else { return }
+      if !(await PlayerPlaybackMenu.pause(player)), !Task.isCancelled {
+        self.mediaInterruptions.pauseFailed(for: player)
+      }
+    }
+  }
+
+  private func canPause(_ player: MediaInterruptionCoordinator.Player) -> Bool {
+    guard !Task.isCancelled, allowsMediaInterruptions, activeMediaEpoch == player.epoch,
+      !mediaPreferences.suppressedBundleIdentifiers.contains(player.bundleID),
+      let current = currentMediaSnapshot, current.playbackState == .playing
+    else { return false }
+    return current.session.sourceBundleIdentifier != player.bundleID
+      || MediaInterruptionCoordinator.Player(current) == player
+  }
+
+  private func stopMediaInterruptions() {
+    mediaInterruptionTask?.cancel()
+    mediaInterruptionTask = nil
+    mediaInterruptions.stop()
+  }
+
+  private func updateMediaInterruptions() {
+    guard allowsMediaInterruptions, let snapshot = currentMediaSnapshot,
+      snapshot.subscriptionEpoch == activeMediaEpoch, snapshot.playbackState == .playing,
+      mediaPreferences.sourcePolicy.allows(snapshot.session, frontmostBundleIdentifier: nil)
+    else {
+      stopMediaInterruptions()
+      return
+    }
+    mediaInterruptions.update(snapshot, policy: mediaPreferences.sourcePolicy)
   }
 
   private func updateMediaPauseTimer() {
@@ -646,6 +715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       systemMonitor.update(preferences.island.options)
     }
     surfaceModeCoordinator.updateFrontmostBundleIdentifier(bundleIdentifier)
+    if mediaPreferences.hidesFrontmostSource { updatePlayerCatalog() }
     refreshMediaWorkspaceContext()
   }
 
@@ -655,8 +725,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     else {
       return
     }
-    Task { [mediaAdapter] in
+    Task { [weak self, mediaAdapter] in
       await mediaAdapter.refreshWorkspaceContext()
+      self?.playerBrowser.refresh()
     }
   }
 
@@ -672,6 +743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return
       }
       await mediaAdapter.refreshWorkspaceContext()
+      updatePlayerCatalog()
       for delay in [
         Duration.milliseconds(500),
         .seconds(2),
@@ -684,6 +756,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           return
         }
         await mediaAdapter.refreshWorkspaceContext()
+        playerBrowser.refresh()
       }
     }
   }
@@ -698,6 +771,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       lockPresenter.refreshDisplays()
     }
     if event == .activeSpaceChanged || event == .displayConfigurationChanged {
+      if liveSourcesEnabled { preferences.island.menuBar.layoutChanged() }
       refreshIslandVisibility()
     }
     displayLifecycleCoordinator.handle(event)
@@ -783,6 +857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         surfaceModeCoordinator.currentFocusPayload ?? sourceFocusPayload
       sourceMediaPayload = payload
       if isNewSession {
+        selectedMediaPage = nil
         surfaceNavigationCoordinator.beginMediaSession(
           payload.sessionID,
           automaticallySelect: payload.playbackState == .playing && acceptsAutomaticMedia
@@ -845,6 +920,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       cancelMeetingReturn()
       topSurfaceController.purgeSnapshots()
       if timeline.notice?.isCalendar == true { timeline.clear(notify: false) }
+      if selectedMediaPage == .pair { selectedMediaPage = nil }
       if expandedChoice == .pair || expandedChoice == .calendar { expandedChoice = nil }
     }
     let availabilityChanged =
@@ -861,6 +937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private func handleNavigationState(_ state: SurfaceNavigationState) {
     updateMediaPauseTimer()
+    if state.selectedComponent != .media { selectedMediaPage = nil }
     if state.level != .expanded
       || (expandedChoice != .applications && expandedChoice?.owner != state.selectedComponent)
     {
@@ -913,6 +990,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     if calendarState.hasReadableContent { calendarSessionCoordinator.validateAccess() }
     let navigation = surfaceNavigationCoordinator.state
+    playerBrowser.setExpanded(
+      navigation.isPresented && navigation.selectedComponent == .media
+        && navigation.effectiveLevel == .expanded && expandedChoice != .applications
+        && !isScreenLocked && !lockPresenter.isPreviewing && isSurfaceAvailable)
+    if !playerBrowser.select(expandedChoice?.otherPlayerID) {
+      // The player exited, was hidden, or became the actual Now Playing owner.
+      expandedChoice = .player
+    }
     calendarSessionCoordinator.presentAgenda(
       isSurfaceAvailable && !isScreenLocked && !lockPresenter.isPreviewing
         && navigation.isPresented && navigation.selectedComponent == .calendar
@@ -977,7 +1062,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         trackChangeDirection: sourceMediaPayload.trackChangeDirection,
         trackPeek: sourceMediaPayload.trackPeek,
         isHovered: navigation.isHovering,
-        navigationContext: navigation.navigationContext
+        navigationContext: navigation.navigationContext,
+        playerSelection: playerBrowser.selection
       )
       if level == .expanded, currentExpandedChoice == .pair {
         // Once both panes are on screen, transport changes belong inside the
@@ -1013,9 +1099,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       topSurfaceController.showTravel(.zero)
       return
     }
-    let supported =
-      sourceMediaPayload?.areControlsEnabled == true
-      ? (sourceMediaPayload?.session?.capabilities ?? []) : []
+    let supported = displayedMediaCapabilities
+    let canCycle = expandedChoices.count > 1
     let permits = Set(
       SurfaceGestureIntent.allCases.filter { intent in
         if expandedChoice == .applications && (intent == .previousItem || intent == .nextItem) {
@@ -1026,7 +1111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return islandOptions.permits(
           intent, level: navigation.level,
-          canCycle: expandedChoices.count > 1, capabilities: supported,
+          canCycle: canCycle, capabilities: supported,
           canRestore: surfaceNavigationCoordinator.canRestoreActivity)
       })
     surfaceGestureRecognizer.updateContext(
@@ -1036,7 +1121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         generation: navigation.generation,
         mediaSessionID:
           navigation.selectedComponent == .media
-          ? sourceMediaPayload?.sessionID : nil,
+          ? playerBrowser.selection?.displayed.session.sessionID ?? sourceMediaPayload?.sessionID
+          : nil,
         interactionFrameInScreen: interactionFrame,
         permitted: permits, swipeUpCloses: true, applications: expandedChoice == .applications
       )
@@ -1073,6 +1159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private var surfaceActions: TopSurfaceActions {
     TopSurfaceActions(
+      supportsPlayerSpace: liveSourcesEnabled,
       onHoverChanged: { [weak self] isInside in
         self?.pointerChanged(isInside)
       },
@@ -1124,6 +1211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       },
       onMediaAction: { [weak self] action in
         self?.handleMediaAction(action)
+      },
+      onCardAction: { [weak self] card, action in
+        self?.handleMediaAction(action, from: card)
       },
       onProgressCommand: { [weak self] identity, action, willSend in
         guard let self, let current = self.availableMediaSnapshot, identity.matches(current)
@@ -1231,6 +1321,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func applyNavigation(_ intent: SurfaceGestureIntent) {
+    // Keyboard Down and VoiceOver's next-component action must also reach
+    // the individual players when swipe gestures are turned off.
+    if playerBrowser.selection != nil, intent == .nextComponent || intent == .advanceDepth,
+      let next = currentExpandedChoice.neighbour(.next, in: expandedChoices)
+    {
+      selectExpanded(next)
+      return
+    }
     surfaceNavigationCoordinator.apply(
       intent, preferMonth: intent == .advanceDepth && prefersMonthOnExpansion)
   }
@@ -1315,14 +1413,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       surfaceHapticFeedback.performNavigationGesture()
     case .previousTrack:
       guard
-        currentMediaSnapshot?.session.capabilities.contains(.previous) == true
+        displayedMediaCapabilities.contains(.previous)
       else {
         return
       }
       surfaceHapticFeedback.performTrackGesture()
     case .nextTrack:
       guard
-        currentMediaSnapshot?.session.capabilities.contains(.next) == true
+        displayedMediaCapabilities.contains(.next)
       else {
         return
       }
@@ -1330,8 +1428,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  private func updatePlayerCatalog() {
+    let previous = playerBrowser.selection
+    playerBrowser.update(
+      currentMediaSnapshot, policy: mediaPreferences.sourcePolicy,
+      frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    if previous != playerBrowser.selection { renderSelectedSurface() }
+  }
+
+  private var displayedMediaCapabilities: Set<MediaCapability> {
+    guard sourceMediaPayload?.areControlsEnabled == true else { return [] }
+    if let selection = playerBrowser.selection, selection.isBrowsing {
+      return selection.isBusy ? [] : selection.controls
+    }
+    return sourceMediaPayload?.session?.capabilities ?? []
+  }
+
   private var availableMediaSnapshot: MediaSessionSnapshot? {
     guard isSurfaceAvailable, !isScreenLocked, isMediaOwningSurface,
+      playerBrowser.selection?.isBrowsing != true,
       let current = currentMediaSnapshot, current.subscriptionEpoch == activeMediaEpoch,
       sourceMediaPayload?.sessionID == current.session.sessionID,
       sourceMediaPayload?.contentRevision == current.contentRevision,
@@ -1341,7 +1456,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return current
   }
 
-  private func handleMediaAction(_ action: MediaSurfaceAction) {
+  private func handleMediaAction(
+    _ action: MediaSurfaceAction, from card: MediaSurfacePayload? = nil
+  ) {
+    guard isSurfaceAvailable, !isScreenLocked, isMediaOwningSurface,
+      !lockPresenter.isPreviewing, timeline.notice == nil
+    else { return }
+    let alternate = playerBrowser.selection?.alternate
+    if let card {
+      guard let displayed = alternate ?? currentMediaSnapshot,
+        card.matchesPlayer(displayed, browsing: alternate != nil)
+      else { return }
+    }
+    if let alternate {
+      guard alternate.subscriptionEpoch == activeMediaEpoch,
+        let id = alternate.session.sourceBundleIdentifier,
+        let pid = alternate.session.processIdentifier,
+        let app = NSRunningApplication(processIdentifier: pid),
+        !app.isTerminated, app.bundleIdentifier == id
+      else { return }
+      if case .openPlayer(let requested) = action, requested == id {
+        topSurfaceController.performActionWithoutRestoringPreviousApplication {
+          _ = app.activate(options: [])
+        }
+      } else if action == .hideSource {
+        mediaPreferences.setSuppressed(id, isSuppressed: true)
+      } else if case .copySource(let url) = action, alternate.session.publicShareURL == url {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+      } else {
+        playerBrowser.perform(action)
+      }
+      return
+    }
     guard let current = availableMediaSnapshot else { return }
     if case .openPlayer(let bundleIdentifier) = action {
       guard current.session.sourceBundleIdentifier == bundleIdentifier else { return }
@@ -1366,6 +1513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     Task { @MainActor [weak self] in
       guard let self, !self.isScreenLocked, self.isMediaOwningSurface,
+        self.playerBrowser.selection?.isBrowsing != true,
         self.activeMediaEpoch == current.subscriptionEpoch,
         self.currentMediaSnapshot?.session.sessionID == current.session.sessionID,
         self.currentMediaSnapshot?.contentRevision == current.contentRevision,
@@ -1451,6 +1599,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func stopMediaSubscription() {
+    playerBrowser.reset()
+    stopMediaInterruptions()
     if lockMediaSource != nil { lockTransport.cancel() }
     browserFocusTask?.cancel()
     browserFocusTask = nil
@@ -1482,6 +1632,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let epoch = activeMediaEpoch else {
       return
     }
+    if !isScreenLocked,
+      adapterSnapshot?.session.sessionID == currentMediaSnapshot?.session.sessionID
+    {
+      playerBrowser.refresh()
+    }
     Task { [mediaSessionCoordinator] in
       if let adapterSnapshot {
         await mediaSessionCoordinator.receive(
@@ -1491,7 +1646,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             subscriptionEpoch: epoch,
             capabilityRevision: adapterSnapshot.capabilityRevision,
             contentRevision: adapterSnapshot.contentRevision,
-            artworkRevision: adapterSnapshot.artworkRevision
+            artworkRevision: adapterSnapshot.artworkRevision,
+            isSystemPlayer: adapterSnapshot.isSystemPlayer
           )
         )
       } else {
@@ -1517,6 +1673,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     let pending = mediaCommandCoordinator.pendingAction
     currentMediaSnapshot = snapshot
+    playerBrowser.update(
+      snapshot, policy: mediaPreferences.sourcePolicy,
+      frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    updateMediaInterruptions()
     surfaceModeCoordinator.receiveMediaSnapshot(snapshot)
     if let previous, let snapshot, pending == nil, snapshot.playbackState == .playing,
       previous.session.sessionID == snapshot.session.sessionID,
@@ -1728,13 +1888,15 @@ extension AppDelegate {
       available: surfaceNavigationCoordinator.state.availableComponents,
       pairing: islandOptions.pairing,
       calendarAuthorized: calendarSessionCoordinator.isAuthorized
-        && calendarState.hasReadableContent, applicationsEnabled: applicationsAvailable)
+        && calendarState.hasReadableContent, applicationsEnabled: applicationsAvailable,
+      players: playerBrowser.selection)
   }
 
   fileprivate var currentExpandedChoice: ExpandedSurfaceChoice {
     let imminent = calendarState.events.contains { $0.isActive(at: .now, options: islandOptions) }
     return .resolve(
-      selected: surfaceNavigationCoordinator.state.selectedComponent, override: expandedChoice,
+      selected: surfaceNavigationCoordinator.state.selectedComponent,
+      override: expandedChoice ?? selectedMediaPage,
       available: expandedChoices, options: islandOptions,
       isPlaying: sourceMediaPayload?.playbackState == .playing, hasImminentEvent: imminent)
   }
@@ -1840,7 +2002,10 @@ extension AppDelegate {
       hoveredWing = false
     }
     if !new.collectMenuBar && expandedChoice == .applications { dismissSurfaceNavigation() }
-    if old.pairing != new.pairing && expandedChoice != .applications { expandedChoice = nil }
+    if old.pairing != new.pairing {
+      selectedMediaPage = nil
+      if expandedChoice != .applications { expandedChoice = nil }
+    }
     let policy = CalendarReadPolicy(options: new)
     if CalendarReadPolicy(options: old) != policy {
       timeline.cancelDeferredMeeting()
@@ -2005,13 +2170,12 @@ extension AppDelegate {
     hoverExit?.cancel()
     timeline.cancelHover()
     guard !isScreenLocked, isSurfaceAvailable else { return }
-    if !inside,
-      MediaPlaybackRateMenu.deferPointerExit({ [weak self] in
+    if !inside {
+      let reconcile = { @MainActor [weak self] in
         guard let self, !self.isScreenLocked, self.isSurfaceAvailable else { return }
         self.reconcilePointerAfterNotice()
-      })
-    {
-      return
+      }
+      if MediaPlaybackRateMenu.deferPointerExit(reconcile) { return }
     }
     if !inside, ContinuousClock.now < topEdgeDeadline {
       let deadline = topEdgeDeadline
@@ -2130,18 +2294,28 @@ extension AppDelegate {
     guard let owner = choice.owner, surfaceNavigationCoordinator.state.level == .expanded else {
       return
     }
+    if expandedChoice?.otherPlayerID != choice.otherPlayerID {
+      browserFocusTask?.cancel()
+      mediaSurfaceInteractionModel.reset()
+      surfaceGestureRecognizer.cancel()
+      topSurfaceController.showTravel(.zero)
+    }
     expandedChoice = choice
+    selectedMediaPage = choice.preferredMediaPage
     surfaceNavigationCoordinator.select(owner)
   }
 
   private func openApplication(_ icon: MenuBarIcon) {
-    guard expandedChoice == .applications, isSurfaceAvailable, !isScreenLocked,
-      !lockPresenter.isPreviewing, islandOptions.collectMenuBar,
-      let target = preferences.island.menuBar.destination(for: icon)
-    else { return }
-    topSurfaceController.performActionWithoutRestoringPreviousApplication {
-      self.dismissSurfaceNavigation()
-      target.open()
+    Task { [weak self] in
+      guard let self, self.expandedChoice == .applications,
+        let target = await self.preferences.island.menuBar.destination(for: icon),
+        self.expandedChoice == .applications, self.isSurfaceAvailable, !self.isScreenLocked,
+        !self.lockPresenter.isPreviewing, self.applicationsAvailable
+      else { return }
+      self.topSurfaceController.performActionWithoutRestoringPreviousApplication {
+        self.dismissSurfaceNavigation()
+        target.open()
+      }
     }
   }
 
@@ -2270,6 +2444,8 @@ extension AppDelegate {
 
   fileprivate func updateLock(_ locked: Bool) {
     if locked {
+      playerBrowser.reset()
+      stopMediaInterruptions()
       calendarOpenTask?.cancel()
       browserFocusTask?.cancel()
       mediaPauseTimer.cancel()

@@ -1,8 +1,10 @@
+import ApplicationServices
 import SwiftUI
 
 struct MediaSettingsView: View {
   @ObservedObject var preferences: MediaPreferences
   let display: DisplayDescriptor?
+  @State private var canUsePauseMenu = AXIsProcessTrusted()
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
@@ -24,6 +26,27 @@ struct MediaSettingsView: View {
           )
         )
         .accessibilityIdentifier("settings.media.enabled")
+
+        VStack(alignment: .leading, spacing: 4) {
+          Toggle(
+            "其他应用播放音频或通话时自动暂停",
+            isOn: binding(
+              get: { preferences.pausesForOtherAudio },
+              set: preferences.setPausesForOtherAudio)
+          )
+          .accessibilityIdentifier("settings.media.pauseForOtherAudio")
+          if preferences.pausesForOtherAudio {
+            Text("暂停后需手动继续。若系统无法单独控制原播放器，允许辅助功能后，Keep3 还可尝试点按它的“暂停”菜单项。")
+              .font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        .disabled(!preferences.isMediaFirstEnabled)
+        .onReceive(
+          NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in
+          canUsePauseMenu = AXIsProcessTrusted()
+        }
 
         Picker(
           "暂停后保留播放器",
@@ -178,6 +201,21 @@ struct MediaSettingsView: View {
         }
         .accessibilityIdentifier("settings.media.source")
         Text(sourceDescription).font(.caption).foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        Text("指针停在展开的播放器上时，按空格播放或暂停。移开后空格恢复正常输入。")
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if !canUsePauseMenu && preferences.isMediaFirstEnabled
+          && (preferences.playbackSource == .automatic || preferences.pausesForOtherAudio)
+        {
+          Button("设置辅助功能权限…") {
+            if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            {
+              SystemSettingsPane.accessibility.open()
+            }
+          }
+          .buttonStyle(.link)
+          .accessibilityIdentifier("settings.media.pauseAccessibility")
+        }
         Text("仅在播放器提供相应信息时显示倍速、跳转和音质标记。直播不显示进度条。")
           .font(.caption).foregroundStyle(.secondary)
 
@@ -228,7 +266,7 @@ struct MediaSettingsView: View {
         )
         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         if preferences.focusesBrowserPlaybackTab { PlayingTabCompanionView() }
-        Label("播放控制使用播放器提供的系统命令，无需“自动化”权限。", systemImage: "shield")
+        Label("切换卡片不会更改 Mac 媒体键的控制对象。", systemImage: "keyboard")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
@@ -242,7 +280,7 @@ struct MediaSettingsView: View {
       return "这个播放器已隐藏，可在下方恢复显示。"
     }
     switch preferences.playbackSource {
-    case .automatic: return "优先显示系统当前播放器，空闲时可切回其他已打开的播放器。"
+    case .automatic: return "展开后下扫或按鼠标中键逐个查看播放器。点播放切换到该来源，收起时跟随 Mac 的“正在播放”。"
     case .system: return "只显示系统“正在播放”的来源。系统没有活动来源时隐藏播放器。"
     case .music: return "只控制“音乐”。应用未运行或未提供播放控制时隐藏播放器。"
     case .spotify: return "只控制 Spotify。应用未运行或未提供播放控制时隐藏播放器。"

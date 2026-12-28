@@ -306,7 +306,7 @@ extension TopSurfacePanelContent {
   ) -> String? {
     guard visible, !reducedMotion, render.preferences.useLiveAudio,
       case .media(let media) = self, media.level != .hardware,
-      media.playbackState == .playing, media.appearance.showsWaveform,
+      !media.isBrowsingPlayer, media.playbackState == .playing, media.appearance.showsWaveform,
       !(media.isExpanded && MediaSurfacePresentation(payload: media).usesInlineTransport),
       !(media.level == .compact && render.focused && render.preferences.focusInsteadOfWaveform)
     else { return nil }

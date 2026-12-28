@@ -53,6 +53,7 @@ final class MediaRemoteRuntime {
       DispatchQueue,
       ClientCommandCompletion
     ) -> Void
+  private typealias OverrideApplicationFunction = @convention(c) (CFString?) -> Int32
   private typealias SetElapsedTimeFunction =
     @convention(c) (Double) -> Void
   private typealias RegisterFunction =
@@ -140,6 +141,9 @@ final class MediaRemoteRuntime {
   private typealias ClientIdentifierFunction =
     @convention(c) (UnsafeRawPointer?) -> Unmanaged<CFString>?
   private typealias ClientPIDFunction = @convention(c) (AnyObject) -> Int32
+  private typealias PlaybackStateCompletion = @convention(block) (UInt32) -> Void
+  private typealias PlaybackStateForClientFunction =
+    @convention(c) (AnyObject, AnyObject, DispatchQueue, PlaybackStateCompletion) -> Void
   private typealias PlayingCompletion = @convention(block) (UInt8) -> Void
   private typealias PlayingFunction =
     @convention(c) (DispatchQueue, PlayingCompletion) -> Void
@@ -173,8 +177,10 @@ final class MediaRemoteRuntime {
   private let clientBundleIdentifierFunction: ClientIdentifierFunction
   private let clientParentBundleIdentifierFunction: ClientIdentifierFunction
   private let clientPIDFunction: ClientPIDFunction?
+  private let playbackStateForClient: PlaybackStateForClientFunction?
   private let playingFunction: PlayingFunction
   private let pidFunction: PIDFunction
+  private let overrideApplication: OverrideApplicationFunction?
   private let setElapsedTimeFunction: SetElapsedTimeFunction?
   private let supportedCommands: SupportedCommandsRuntime
 
@@ -226,7 +232,9 @@ final class MediaRemoteRuntime {
     } catch {
       return nil
     }
+    overrideApplication = framework.optional("MRMediaRemoteSetOverriddenNowPlayingApplication")
     setElapsedTimeFunction = framework.optional(MediaRemoteSymbolResolver.elapsedTimeSymbol)
+    playbackStateForClient = framework.optional("MRMediaRemoteGetPlaybackStateForClient")
     clientPIDFunction = framework.optional("MRNowPlayingClientGetProcessIdentifier")
   }
 
@@ -361,6 +369,15 @@ final class MediaRemoteRuntime {
       parentIdentifier ?? clientIdentifier,
       maximum: MediaSession.maximumBundleIdentifierBytes
     )
+  }
+
+  func getPlaybackState(
+    for client: AnyObject, on queue: DispatchQueue, completion: @escaping (UInt32?) -> Void
+  ) {
+    guard let playbackStateForClient, let origin = localOriginFunction()?.takeUnretainedValue()
+    else { return completion(nil) }
+    let block: PlaybackStateCompletion = { state in completion(state) }
+    playbackStateForClient(client, origin, queue, block)
   }
 
   func getIsPlaying(
@@ -537,6 +554,13 @@ final class MediaRemoteRuntime {
       activeFormat: field(format, "dictionaryRepresentation") as? NSDictionary)
   }
 
+  /// Limit a manual page command to one registered app. The service owns
+  /// the lifetime and verifies the resulting client and PID before sending.
+  func selectApplication(_ bundleID: String?) -> Bool {
+    guard let overrideApplication else { return false }
+    return overrideApplication(bundleID as CFString?) == 0
+  }
+
   func send(
     _ dispatch: MediaRemoteDispatch,
     to client: AnyObject?,
@@ -545,7 +569,9 @@ final class MediaRemoteRuntime {
   ) {
     let options = dispatch.nativeOptions
     guard let client else {
-      guard dispatch.undoLike == nil, dispatch.selectedRepeatMode == nil else {
+      guard dispatch.command != MediaRemoteCommandName.pause.commandValue,
+        dispatch.undoLike == nil, dispatch.selectedRepeatMode == nil
+      else {
         completion(false)
         return
       }

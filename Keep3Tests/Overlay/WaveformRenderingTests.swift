@@ -19,7 +19,7 @@ final class WaveformRenderingTests: XCTestCase {
     return (panel, view)
   }
 
-  func testLayerSizesAndArtworkChangesStayInsideAllThreeWaveformStyles() throws {
+  func testLayerSizesAndArtworkChangesStayInsideAllWaveformStyles() throws {
     for style in [MediaWaveformStyle.regular, .notchedCompact, .expanded] {
       let (panel, view) = fixture(style)
       defer { panel.contentView = nil }

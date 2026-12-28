@@ -32,6 +32,7 @@ final class MediaPreferences: ObservableObject {
   static let backgroundOpacityRange = 0.78...1.0
 
   @Published private(set) var isMediaFirstEnabled: Bool
+  @Published private(set) var pausesForOtherAudio: Bool
   @Published private(set) var playbackSource: MediaPlaybackSource
   @Published private(set) var pauseTimeout: MediaPauseTimeout
   @Published private(set) var scrollsLongTitles: Bool
@@ -55,6 +56,7 @@ final class MediaPreferences: ObservableObject {
 
   private enum Key {
     static let enabled = "mediaFirstEnabled"
+    static let pausesForOtherAudio = "mediaPausesForOtherAudio"
     static let playbackSource = "mediaPlaybackSource"
     static let pauseTimeout = "mediaPauseTimeout"
     static let scrollsLongTitles = "mediaScrollsLongTitles"
@@ -77,6 +79,7 @@ final class MediaPreferences: ObservableObject {
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     isMediaFirstEnabled = defaults.object(forKey: Key.enabled) as? Bool ?? true
+    pausesForOtherAudio = defaults.object(forKey: Key.pausesForOtherAudio) as? Bool ?? true
     playbackSource =
       defaults.string(forKey: Key.playbackSource)
       .flatMap(MediaPlaybackSource.init(rawValue:)) ?? .automatic
@@ -129,6 +132,10 @@ final class MediaPreferences: ObservableObject {
 
   func setMediaFirstEnabled(_ value: Bool) {
     update(\.isMediaFirstEnabled, value: value, key: Key.enabled)
+  }
+
+  func setPausesForOtherAudio(_ value: Bool) {
+    update(\.pausesForOtherAudio, value: value, key: Key.pausesForOtherAudio)
   }
 
   func setPlaybackSource(_ value: MediaPlaybackSource) {

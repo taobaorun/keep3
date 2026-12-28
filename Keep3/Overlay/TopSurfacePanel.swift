@@ -70,6 +70,14 @@ enum TopSurfacePanelContent: Equatable {
     return false
   }
 
+  var expandedPlayer: MediaSurfacePayload? {
+    switch self {
+    case .media(let player), .pair(let player, _):
+      player.isExpanded && player.level == .expanded ? player : nil
+    default: nil
+    }
+  }
+
   fileprivate var progressSample: MediaProgressSample? {
     switch self {
     case .media(let media), .pair(let media, _): MediaProgressSample(media)
@@ -93,7 +101,12 @@ enum TopSurfacePanelContent: Equatable {
     }
   }
 
-  var transitionIdentity: String { identity + (level == .expanded ? ".expanded" : ".closed") }
+  var transitionIdentity: String {
+    if case .media(let player) = self, player.isExpanded {
+      return "media.expanded." + player.sessionID
+    }
+    return identity + (level == .expanded ? ".expanded" : ".closed")
+  }
 
   var containerIdentity: String {
     // The media view owns the accessibility focus that survives a level change.
@@ -177,10 +190,10 @@ enum TopSurfacePanelContent: Equatable {
       return .init(accessibilityInstructions: "点按查看，Escape 关闭")
     case .media(let payload), .pair(let payload, _):
       return TopSurfaceKeyboardNavigationGuidance.media(
-        capabilities: payload.session?.capabilities ?? [],
+        capabilities: payload.transportCapabilities,
         level: payload.level,
-        hasAlternativeComponents: payload.navigationContext
-          .hasAlternative(to: .media)
+        hasAlternativeComponents: payload.playerSelection != nil
+          || payload.navigationContext.hasAlternative(to: .media)
       )
     case .calendar(let payload):
       return TopSurfaceKeyboardNavigationGuidance.calendar(
@@ -195,6 +208,7 @@ enum TopSurfacePanelContent: Equatable {
 
 @MainActor
 struct TopSurfaceActions {
+  var supportsPlayerSpace = false
   var onHoverChanged: (Bool) -> Void = { _ in }
   var onScroll: (SurfaceScrollEvent) -> Void = { _ in }
   var onActivateSurface: () -> Void = {}
@@ -206,6 +220,7 @@ struct TopSurfaceActions {
   var onOpenKeep3: () -> Void = {}
   var onHideTitle: () -> Void = {}
   var onMediaAction: (MediaSurfaceAction) -> Void = { _ in }
+  var onCardAction: ((MediaSurfacePayload, MediaSurfaceAction) -> Void)?
   var onProgressCommand: MediaProgressHandler?
 
   var onCycle: () -> Void = {}
@@ -227,11 +242,17 @@ struct TopSurfaceActions {
   func routingSeeks(for content: TopSurfacePanelContent, through scrubber: MediaScrubState)
     -> Self
   {
-    guard let identity = content.progressSample?.identity, let onProgressCommand else {
-      return self
-    }
     var routed = self
-    routed.onMediaAction = { [weak scrubber, onMediaAction] action in
+    switch content {
+    case .media(let card), .pair(let card, _):
+      if let onCardAction { routed.onMediaAction = { onCardAction(card, $0) } }
+      if card.isBrowsingPlayer { return routed }
+    default: break
+    }
+    guard let identity = content.progressSample?.identity, let onProgressCommand else {
+      return routed
+    }
+    routed.onMediaAction = { [weak scrubber, onMediaAction = routed.onMediaAction] action in
       switch action {
       case .seek(let seconds):
         scrubber?.seek(to: seconds, for: identity) { await onProgressCommand(identity, action, {}) }
@@ -247,6 +268,13 @@ struct TopSurfaceActions {
       }
     }
     return routed
+  }
+
+  func togglePlayback(in content: TopSurfacePanelContent, through scrubber: MediaScrubState) {
+    guard let player = content.expandedPlayer, player.areControlsEnabled,
+      player.transportCapabilities.contains(.playPause)
+    else { return }
+    routingSeeks(for: content, through: scrubber).onMediaAction(.togglePlayPause)
   }
 
   func navigate(_ direction: TopSurfaceBrowseDirection, in content: TopSurfacePanelContent) {
@@ -303,6 +331,14 @@ struct TopSurfacePanelState: Equatable {
     layout.presentationStyle
   }
 
+  var playerSpaceFrame: CGRect? {
+    guard let player = content.expandedPlayer, player.transportCapabilities.contains(.playPause)
+    else { return nil }
+    var frame = layout.surfaceFrameInPanel
+    if case .pair = content { frame.size.width = (frame.width - 1) / 2 }
+    return frame
+  }
+
   func hoverFrame(reduced: Bool) -> CGRect {
     let frame = layout.surfaceFrameInPanel
     guard !reduced, content.showsHoverEffect else { return frame }
@@ -333,13 +369,13 @@ private final class TopSurfacePanelPresentation: ObservableObject {
   func prepareTransition(expanding: Bool, animated: Bool) {
     transition?.cancel()
     transitionID &+= 1
-    let token = transitionID
+    let activeTransitionID = transitionID
     inTransition = animated
     guard animated else { return }
     transition = Task { @MainActor [weak self] in
       do {
         try await Task.sleep(for: .milliseconds(expanding ? 215 : 165))
-        guard self?.transitionID == token else { return }
+        guard self?.transitionID == activeTransitionID else { return }
         self?.inTransition = false
       } catch { return }
     }
@@ -445,6 +481,11 @@ final class TopSurfacePanel: NSPanel {
 
   func purgeSnapshots() { presentation.snapshots.clear() }
 
+  override func orderOut(_ sender: Any?) {
+    eventView.releaseSpace()
+    super.orderOut(sender)
+  }
+
   func retire() {
     monitorApplicationEscape(false)
     applicationClick = false
@@ -520,6 +561,7 @@ final class TopSurfacePanel: NSPanel {
     // Updating the tracking area may synchronously request a new presentation.
     eventView.updateActiveFrame(
       trackingFrame, preservingHover: staysExpanded)
+    eventView.updatePlayerArea()
   }
 
   func beginKeyboardNavigation(
@@ -969,6 +1011,9 @@ private final class TopSurfaceEventView: NSView {
 
   private let presentation: TopSurfacePanelPresentation
   private var hoverTrackingArea: NSTrackingArea?
+  private var playerArea: NSTrackingArea?
+  private var menuTracking = false
+  private lazy var space = MediaSpaceShortcut { [weak self] in self?.pressSpace() }
   private var hoverRegion: TopSurfaceHoverRegion
 
   init(presentation: TopSurfacePanelPresentation) {
@@ -977,6 +1022,13 @@ private final class TopSurfaceEventView: NSView {
     hoverRegion = TopSurfaceHoverRegion(activeFrame: layout.surfaceFrameInPanel)
     super.init(frame: CGRect(origin: .zero, size: layout.panelFrame.size))
 
+    if presentation.actions.supportsPlayerSpace {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(menuBegan), name: NSMenu.didBeginTrackingNotification, object: nil
+      )
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(menuEnded), name: NSMenu.didEndTrackingNotification, object: nil)
+    }
     let hostingView = NSHostingView(
       rootView: TopSurfaceRootView(presentation: presentation, keyboard: presentation.keyboard)
     )
@@ -988,6 +1040,57 @@ private final class TopSurfaceEventView: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    updatePlayerArea()
+  }
+
+  @objc private func menuBegan() {
+    menuTracking = true
+    releaseSpace()
+  }
+
+  @objc private func menuEnded() {
+    menuTracking = false
+    reconcileSpace()
+  }
+
+  func releaseSpace() {
+    if presentation.actions.supportsPlayerSpace { space.setActive(false) }
+  }
+
+  func updatePlayerArea() {
+    guard presentation.actions.supportsPlayerSpace else { return }
+    let rect = window == nil ? nil : presentation.state.playerSpaceFrame
+    if rect != playerArea?.rect {
+      if let playerArea { removeTrackingArea(playerArea) }
+      playerArea = nil
+      if let rect {
+        let area = NSTrackingArea(
+          rect: rect, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        playerArea = area
+      }
+    }
+    reconcileSpace()
+  }
+
+  private func reconcileSpace() {
+    guard presentation.actions.supportsPlayerSpace else { return }
+    guard !menuTracking, let window, window.isVisible, window.isOnActiveSpace,
+      NSApp.modalWindow == nil, let point = currentPointerLocation(),
+      playerArea?.rect.contains(point) == true
+    else { return releaseSpace() }
+    space.setActive(true)
+  }
+
+  private func pressSpace() {
+    reconcileSpace()
+    guard space.active else { return }
+    presentation.actions.togglePlayback(
+      in: presentation.state.content, through: presentation.scrubber)
   }
 
   func updateActiveFrame(_ frame: CGRect, preservingHover: Bool) {
@@ -1032,10 +1135,18 @@ private final class TopSurfaceEventView: NSView {
   }
 
   override func mouseEntered(with event: NSEvent) {
+    if let playerArea, event.trackingArea === playerArea {
+      reconcileSpace()
+      return
+    }
     reconcileHover(at: convert(event.locationInWindow, from: nil))
   }
 
   override func mouseExited(with event: NSEvent) {
+    if let playerArea, event.trackingArea === playerArea {
+      releaseSpace()
+      return
+    }
     reconcileHover(at: convert(event.locationInWindow, from: nil))
   }
 

@@ -4,6 +4,22 @@ import XCTest
 
 @MainActor
 final class MediaPreferencesTests: XCTestCase {
+  func testInterruptionSettingDefaultsOnAndCanBeDisabledIndependently() {
+    let defaults = makeDefaults()
+    let preferences = MediaPreferences(defaults: defaults)
+    XCTAssertTrue(preferences.pausesForOtherAudio)
+    var changes = 0
+    preferences.onChange = { changes += 1 }
+    preferences.setPausesForOtherAudio(false)
+    preferences.setPausesForOtherAudio(false)
+    XCTAssertEqual(changes, 1)
+    let restored = MediaPreferences(defaults: defaults)
+    XCTAssertFalse(restored.pausesForOtherAudio)
+    XCTAssertTrue(restored.isMediaFirstEnabled)
+    restored.setPausesForOtherAudio(true)
+    XCTAssertTrue(MediaPreferences(defaults: defaults).pausesForOtherAudio)
+  }
+
   func testPlaybackChoicesPersistWithPrivateDefaultsAndStableFallbacks() {
     let defaults = makeDefaults()
     defaults.set("unsupported", forKey: "mediaPlaybackSource")

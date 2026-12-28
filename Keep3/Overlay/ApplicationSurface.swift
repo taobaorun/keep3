@@ -117,7 +117,6 @@ struct ApplicationSurface: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel("应用")
     .accessibilityIdentifier("island.applications")
-    .task { store.refreshSettings() }
     .onChange(of: grid.pages) {
       store.clampApplicationPage(width: size.width)
     }

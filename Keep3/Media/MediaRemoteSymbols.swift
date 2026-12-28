@@ -124,6 +124,8 @@ struct MediaRemoteRunningApplication: Equatable, Sendable {
   let bundleIdentifier: String
   let applicationName: String?
 
+  var sessionID: String { "\(bundleIdentifier):\(processIdentifier)" }
+
   init(
     processIdentifier: Int32,
     bundleIdentifier: String,
@@ -167,6 +169,49 @@ struct MediaRemoteRunningApplication: Equatable, Sendable {
   }
 }
 
+/// Remembers only players that actually published to this subscription.
+/// Exact application instances matter when a player quits and is relaunched.
+struct MediaPlayerHistory {
+  // Bound simultaneous client lookups independently of the number of pages on screen.
+  static let limit = 32
+
+  static func artworkLimit(for playerCount: Int) -> Int {
+    min(512 * 1024, 4 * 1024 * 1024 / max(1, playerCount))
+  }
+  private(set) var recent: [String] = []
+
+  mutating func record(_ app: MediaRemoteRunningApplication) {
+    guard app.processIdentifier > 0, MediaApplicationRole(app.bundleIdentifier) == .player
+    else { return }
+    recent.removeAll { $0 == app.sessionID }
+    recent.insert(app.sessionID, at: 0)
+    recent = Array(recent.prefix(Self.limit))
+  }
+
+  mutating func prune(_ apps: [MediaRemoteRunningApplication]) {
+    let running = Set(apps.map(\.sessionID))
+    recent.removeAll { !running.contains($0) }
+  }
+
+  func candidates(
+    _ clients: [MediaRemotePlayerIdentity], in applications: [MediaRemoteRunningApplication],
+    excluding primaryID: String? = nil, preferred: String? = nil
+  ) -> [Int] {
+    var seen = Set<String>()
+    var entries = [(index: Int, rank: Int)]()
+    for (index, client) in clients.enumerated() {
+      guard let app = client.application(in: applications), app.sessionID != primaryID,
+        MediaApplicationRole(app.bundleIdentifier) == .player,
+        seen.insert(app.sessionID).inserted
+      else { continue }
+      let rank =
+        app.sessionID == preferred ? -1 : recent.firstIndex(of: app.sessionID) ?? recent.count
+      entries.append((index, rank))
+    }
+    return entries.sorted { $0.rank < $1.rank }.map(\.index)
+  }
+}
+
 enum MediaRemoteDormantPlayerPolicy {
   static let upgradeRetryDelays: [TimeInterval] = [0.35, 1.2, 2.5]
 
@@ -201,9 +246,17 @@ enum MediaRemoteDormantPlayerPolicy {
   }
 
   static func playbackState(
-    forPlaybackRate playbackRate: Double?
+    forPlaybackRate playbackRate: Double?, clientState: UInt32? = nil
   ) -> MediaPlaybackState {
-    playbackRate.map { $0 > 0 ? .playing : .paused } ?? .paused
+    // A background app's metadata can keep a zero rate even after resuming.
+    // Prefer the state published by that specific running client.
+    switch clientState {
+    case 1: .playing
+    case 2: .paused
+    case 3: .stopped
+    case 4: .interrupted
+    default: playbackRate.map { $0 > 0 ? .playing : .paused } ?? .paused
+    }
   }
 
   static func resolvedCapabilities(

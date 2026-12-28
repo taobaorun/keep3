@@ -11,11 +11,19 @@ protocol MediaSessionProviding: AnyObject, Sendable {
 protocol MediaSessionAdapter: MediaSessionProviding, MediaCommandSending {
   func selectSource(_ source: MediaPlaybackSource) async
   func refreshWorkspaceContext() async
+  func otherPlayers(for sessionID: String) async -> [MediaAdapterSnapshot]?
+  func sendPlayerCommand(_ request: MediaPlayerCommand) async -> MediaPlayerCommand.Result
+  func pauseForInterruption(_ target: MediaCommandTarget) async -> Bool
 }
 
 extension MediaSessionAdapter {
   func selectSource(_ source: MediaPlaybackSource) async {}
   func refreshWorkspaceContext() async {}
+  func otherPlayers(for sessionID: String) async -> [MediaAdapterSnapshot]? { [] }
+  func sendPlayerCommand(_ request: MediaPlayerCommand) async -> MediaPlayerCommand.Result {
+    .unavailable
+  }
+  func pauseForInterruption(_ target: MediaCommandTarget) async -> Bool { false }
 }
 
 @MainActor

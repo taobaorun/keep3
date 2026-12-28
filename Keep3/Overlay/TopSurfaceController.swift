@@ -410,14 +410,17 @@ extension TopSurfacePanelContent {
           level: item.level == .expanded ? .compact : item.level, revision: item.revision,
           navigationContext: item.navigationContext))
     case .media(let item), .pair(let item, _):
+      let main = item.playerSelection?.primary
       return .media(
         .init(
-          sessionID: item.sessionID, contentRevision: item.contentRevision,
-          artworkRevision: item.artworkRevision,
+          sessionID: main?.session.sessionID ?? item.sessionID,
+          contentRevision: main?.contentRevision ?? item.contentRevision,
+          artworkRevision: main?.artworkRevision ?? item.artworkRevision,
           isExpanded: false, level: item.level == .expanded ? .compact : item.level,
-          areControlsEnabled: item.areControlsEnabled, session: item.session,
-          playbackState: item.playbackState,
-          capabilityRevision: item.capabilityRevision, appearance: item.appearance,
+          areControlsEnabled: item.areControlsEnabled, session: main?.session ?? item.session,
+          playbackState: main?.playbackState ?? item.playbackState,
+          capabilityRevision: main?.capabilityRevision ?? item.capabilityRevision,
+          appearance: item.appearance,
           navigationContext: item.navigationContext))
     case .notice: return self
     }

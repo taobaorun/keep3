@@ -153,6 +153,27 @@ actor MediaRemoteAdapter: MediaSessionAdapter {
     )
   }
 
+  func otherPlayers(for sessionID: String) async -> [MediaAdapterSnapshot]? {
+    guard source == .automatic, !Task.isCancelled, let connection,
+      connectionRecoveryPolicy.isMonitoring
+    else { return nil }
+    let request = OneShotRequest<[MediaAdapterSnapshot]?>()
+    guard let service = remoteService(from: connection, onError: { request.complete(with: nil) })
+    else { return nil }
+    service.otherPlayers(for: sessionID) { list in
+      guard let items = list as? [NSDictionary], items.count <= MediaPlayerHistory.limit else {
+        request.complete(with: nil)
+        return
+      }
+      request.complete(with: items.compactMap { MediaAdapterSnapshot(propertyList: $0) })
+    }
+    let result = await request.value(timeout: 1, fallback: nil)
+    guard !Task.isCancelled, self.connection === connection, source == .automatic else {
+      return nil
+    }
+    return result
+  }
+
   func stop() async {
     connectionRecoveryPolicy.endMonitoring()
     connectionRecoveryTask?.cancel()
@@ -171,8 +192,37 @@ actor MediaRemoteAdapter: MediaSessionAdapter {
     _ action: MediaSurfaceAction,
     to target: MediaCommandTarget
   ) async -> MediaCommandDispatchResult {
-    guard let command = action.remoteCommand,
-      let connection,
+    guard let command = action.remoteCommand else { return .rejected }
+    return await send(command, to: target)
+  }
+
+  func sendPlayerCommand(_ command: MediaPlayerCommand) async -> MediaPlayerCommand.Result {
+    guard source == .automatic, !Task.isCancelled, connectionRecoveryPolicy.isMonitoring,
+      let connection, let data = try? PropertyListEncoder().encode(command)
+    else { return .rejected }
+    let response = OneShotRequest<MediaPlayerCommand.Result>()
+    guard
+      let service = remoteService(from: connection, onError: { response.complete(with: .rejected) })
+    else { return .rejected }
+    service.sendPlayerCommand(data) { value in
+      response.complete(with: MediaPlayerCommand.Result(rawValue: value) ?? .rejected)
+    }
+    let result = await response.value(timeout: 1.5, fallback: .rejected)
+    guard !Task.isCancelled, self.connection === connection, source == .automatic else {
+      return .rejected
+    }
+    return result
+  }
+
+  func pauseForInterruption(_ target: MediaCommandTarget) async -> Bool {
+    guard !Task.isCancelled, target.requiresClient else { return false }
+    return await send(MediaRemoteCommand(name: .pause, value: nil), to: target) == .accepted
+  }
+
+  private func send(
+    _ command: MediaRemoteCommand, to target: MediaCommandTarget
+  ) async -> MediaCommandDispatchResult {
+    guard let connection,
       let service = remoteService(from: connection)
     else {
       return .rejected
