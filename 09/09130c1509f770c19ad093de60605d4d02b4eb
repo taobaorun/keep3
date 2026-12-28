@@ -1,0 +1,316 @@
+CHANGELOG.md
+  s_8556c3490bd70d::t_b3ea2179e598d6 43-145
+  s_8556c3490bd70d::t_9a402ea7b3a89b 5-42
+Keep3.xcodeproj/project.pbxproj
+  s_1bfa050585d67f::t_2574e1148b4aee 47-51,56,58-60,68,76,97-99,106,110-111,119,121-133,135-139,142-145,148,158-162,168-169,259-263,268,270-272,278,291,315-317,324,328-329,337,339-351,353-357,360-363,365-369,375-376,457,471-474,497-501,538-539,557-561,564-567,592,594-606,705,718-720,743,772-776,788-789,962,1019-1023,1026,1028-1030,1039,1053-1055,1060,1067,1069-1081,1083-1087,1132-1133,1137-1141,1144-1147,1149-1150,1170
+  s_1bfa050585d67f::t_c1c6294ddce14e 120,140-141,338,358-359,562-563,593,1068,1142-1143,1296,1310,1322,1336,1404,1408,1422,1427
+Keep3/App/AppModel.swift
+  s_8556c3490bd70d::t_f68a1f6058cefd 47-71,77,80,176,214,256,300,307,326-328,333-335
+Keep3/App/IslandChimes.swift
+  s_8556c3490bd70d::t_98b92d3e72ca44 1-87
+Keep3/App/IslandExperience.swift
+  s_ca4689d32dbf16::t_259730d7f4a5b2 1-136,138,140-144,146-160,162-171,174,184,193-273
+  s_ca4689d32dbf16::t_87851df9f33b66 137,139,145,161,172-173,175-183,185-192
+Keep3/App/IslandLockAudio.swift
+  s_8556c3490bd70d::t_d3945ca54eae88 1-114
+Keep3/App/IslandPower.swift
+  s_8556c3490bd70d::t_03f77faeb5c856 1-94,102-116,133,137-142,144-157,159-164,166-176
+  s_8556c3490bd70d::t_c460a1d509b614 95-101,117-132,134-136,143,158,165
+Keep3/App/IslandSystemMonitor.swift
+  s_8556c3490bd70d::t_c1efc751990a18 1-405
+Keep3/App/Keep3App.swift
+  s_1bfa050585d67f::t_be4f9bbd37ee1c 44-54,131-133,139-193,267,296-351,355-364,373,378,381-394,404,420-422,451-459,479-489,508-513,543,561-575,590-612,616,623-632,638,649,677-679,685-687,692-693,696-702,706,711,723-724,728,735,756,773,778,782-784,815,818-834,842-844,848-855,879,883-897,899-906,911-919,926,943,964-975,978,982-983,985,991-992,995,998-1010,1019-1020,1023,1030,1035,1047-1050,1056,1062-1067,1070,1079,1106,1114-1143,1148-1150,1152,1165-1166,1204-1208,1210-1215,1221-1240,1243,1246,1288-1293,1301,1304,1316,1322-1327,1330-1366,1371,1379-1380,1396,1408-1414,1458-1472,1475-1483,1509,1593-1598,1639,1655,1664-1667,1673-2124,2125,2127-2129,2131-2211,2222-2223,2225-2353
+  s_1bfa050585d67f::t_2da8307525dd2f 352-354,680-684,812-814,1107-1113,1287,1294-1299,1328-1329,2126,2130,2212-2221,2224
+Keep3/App/RootView.swift
+  s_8556c3490bd70d::t_49f464ee496d7e 41-55,81
+Keep3/Calendar/CalendarActivity.swift
+  s_8556c3490bd70d::t_52cba525fe3e69 1-190
+Keep3/Calendar/CalendarAgenda.swift
+  s_8556c3490bd70d::t_fc83b9b19cd0c9 1-170
+Keep3/Calendar/CalendarEvent.swift
+  s_8556c3490bd70d::t_91b28ecb43e299 1,13-17,24-28,30-36,48-51,55-59,103-109
+Keep3/Calendar/CalendarEventProviding.swift
+  s_8556c3490bd70d::t_63c184d33cc5da 7-8,11-14
+Keep3/Calendar/CalendarPriorityLinks.swift
+  s_8556c3490bd70d::t_cb7acbf7f2f447 1-293
+Keep3/Calendar/CalendarSessionCoordinator.swift
+  s_8556c3490bd70d::t_4db9e7f87c5694 16,18-90,97,101,114,130,135-140,204,221,231-250,274-288,338-341,362-380,388-667
+Keep3/Calendar/EventKitCalendarAdapter.swift
+  s_8556c3490bd70d::t_4311dfd6d5c23a 1-2,13-16,46-49,52-53,55,69-73,81-99,114-115,117-125,127-147,149,154-157,161
+Keep3/Calendar/IslandForecast.swift
+  s_8556c3490bd70d::t_d4fc1f8f2b6e92 1-428
+Keep3/Calendar/IslandJourney.swift
+  s_8556c3490bd70d::t_d4d3233ecfb318 1-210
+Keep3/Features/Editor/EditorView.swift
+  s_8556c3490bd70d::t_f9a44b4c206fd1 133
+Keep3/Features/Editor/ItemEditorView.swift
+  s_8556c3490bd70d::t_14a2eeb15ec464 8,92-94,144-145,185-204
+Keep3/Features/History/HistoryView.swift
+  s_8556c3490bd70d::t_68e74b82a21652 58,88
+Keep3/Features/Settings/CalendarSettingsView.swift
+  s_8556c3490bd70d::t_62317b28b4b7e1 48-51,79-81
+Keep3/Features/Settings/IslandGuideView.swift
+  s_1bfa050585d67f::t_6baf61b9b92427 1-409
+Keep3/Features/Settings/IslandSettingsView.swift
+  s_8556c3490bd70d::t_6627b167acdcf6 1-615
+Keep3/Features/Settings/IslandSystemOptions.swift
+  s_8556c3490bd70d::t_869e6f1137af8a 1-77,79-101,104-111,116-246
+  s_8556c3490bd70d::t_85f991e5f0bdf6 78,102-103,112-115
+Keep3/Features/Settings/MediaSettingsView.swift
+  s_ca4689d32dbf16::t_8242a1e398594e 28-41,109-115,132,139-140,143,169-183,218-222,224-233,238-248,252-263,280-281,285,288
+Keep3/Features/Settings/SettingsSidebarView.swift
+  s_1bfa050585d67f::t_845b5aa21e073e 9-14,25-30,41-46
+Keep3/Features/Settings/SettingsView.swift
+  s_1bfa050585d67f::t_316d876c546a07 34-37,42-46,55,58,61,68-82,109-113
+Keep3/Media/BrowserPlaybackFocus.swift
+  s_8556c3490bd70d::t_9e0c06d23182d1 1-242
+Keep3/Media/IslandAudioMeter.swift
+  s_8556c3490bd70d::t_c33cf274103cbe 1-209
+Keep3/Media/IslandOutput.swift
+  s_8556c3490bd70d::t_b0ef1525c96745 1-240
+Keep3/Media/MediaCommandCoordinator.swift
+  s_8556c3490bd70d::t_9b2d19b5bec785 17,48,61,72,138-140,240-243,245-251,253-254,260-261
+  s_8556c3490bd70d::t_97dd6ebecf8f9d 35-41,57,93,99-117,119-121,133,135,146-150,193,204-219,316-317,321-322
+Keep3/Media/MediaCompatibilityReport.swift
+  s_8556c3490bd70d::t_6a54ad44c947e6 9
+Keep3/Media/MediaFixtureAdapter.swift
+  s_8556c3490bd70d::t_8f671d50f5cfdc 33,35-36
+  s_8556c3490bd70d::t_de94109c9ceb8d 8,42-50,70
+Keep3/Media/MediaPlayback.swift
+  s_8556c3490bd70d::t_270006ced8a5a5 1-334
+Keep3/Media/MediaRemoteAdapter.swift
+  s_8556c3490bd70d::t_32e687def18106 13,24,36-39,121-122,172,184-187,370,376,394-401,406-410
+Keep3/Media/MediaRemoteServiceProtocol.swift
+  s_8556c3490bd70d::t_941e4e7f05e15b 3-11,19-25,41-50,68-144,162,174-175
+Keep3/Media/MediaRemoteSnapshotEncoder.swift
+  s_8556c3490bd70d::t_571fdaf46a5d80 3-65,74,77-92,101-103,109-186,193-205,210,225,232-238,241,250-253,255-259,271-285,318-319
+Keep3/Media/MediaRemoteSymbols.swift
+  s_8556c3490bd70d::t_a5b18dd9976c5d 177-178,180-188
+Keep3/Media/MediaSession.swift
+  s_8556c3490bd70d::t_40bff8e911eae5 5,37-39,60-61,97,116-121,131-149,151-164,173,192-194,372-389,428-432,447-452,455-459
+Keep3/Media/MediaSessionProviding.swift
+  s_8556c3490bd70d::t_631e423ff3a408 12,17
+Keep3/Media/MediaSourcePolicy.swift
+  s_8556c3490bd70d::t_faba942ebfc7da 7,10-12
+Keep3/Media/MediaSurfaceInteractionModel.swift
+  s_8556c3490bd70d::t_10e8ebe99d52bc 10,63-73,80,84,88,98,115-166
+Keep3/Media/PlayingTabBridge.swift
+  s_8556c3490bd70d::t_743b2cb366b380 1-183
+Keep3/Media/ProviderEnrichmentService.swift
+  s_8556c3490bd70d::t_3ac3dafe525fdc 38,152,157-162,187,194-197
+Keep3/Media/SurfaceScrollEvent.swift
+  s_8556c3490bd70d::t_b68364e7d660fb 11-15,17,31-32,34
+Keep3/Overlay/CalendarAgendaView.swift
+  s_ca4689d32dbf16::t_88c2ef91a26aa5 1-509
+Keep3/Overlay/CalendarSurfaceView.swift
+  s_ca4689d32dbf16::t_c95e240f0dadc2 221-225,238-243,245-251,256,263-266,276-302,330,372,394-398,404,413
+Keep3/Overlay/DisplayLifecycleObserver.swift
+  s_8556c3490bd70d::t_962e31361f0eb3 26
+Keep3/Overlay/IslandActivityViews.swift
+  s_ca4689d32dbf16::t_e62109b30223cd 1-212,214-300,307-311,314-339,342-421
+  s_ca4689d32dbf16::t_ff1b2afe14d90b 213,301-306,312-313,340-341
+Keep3/Overlay/IslandDeviceView.swift
+  s_ca4689d32dbf16::t_5fd6f5ea44e091 1,3-23,25-36,42-52,53-55,60-65,67-72,187-194,196-251,253-259,261-337
+  s_ca4689d32dbf16::t_3ac5ea45a4d909 2,24,37-41,56-59,66,73-186,195,252,260
+Keep3/Overlay/IslandEnvironment.swift
+  s_8556c3490bd70d::t_97f82e9dfaaa62 1-315
+Keep3/Overlay/IslandLockControlViews.swift
+  s_8556c3490bd70d::t_05f4dc7f33bc7e 1-54,56-72,75,77,79-80,85-98,99-132,135,139-142,144-194,199-206,208-242
+  s_8556c3490bd70d::t_9e803314b1c15c 55,73-74,76,78,81-84,133-134,136-138,143,195-198,207
+Keep3/Overlay/IslandLockControls.swift
+  s_8556c3490bd70d::t_8696edf963be77 1-15,18-19,22-27,29-85,87-91,93-94,98-99,101-117,119-139,146-152,155-158,161-175,179-187,204-224,226-229
+  s_8556c3490bd70d::t_40a22a2b4f8775 16-17,20-21,28,86,92,95-97,100,118,140-145,153-154,159-160,176-178,188-203,225
+Keep3/Overlay/IslandLockPolicy.swift
+  s_8556c3490bd70d::t_534bc1a7349069 1-301
+Keep3/Overlay/IslandLockPresenter.swift
+  s_8556c3490bd70d::t_4e78e81a82a41b 1-117,121-124,129-151,163-177,203-212,214-238,240-360,364-397,433,434,436-450,458-477,479-487,489-507,510-577,582-598,601,603-628,631-636,638-687,693-694,697-743,745-848,858-861,876-881
+  s_8556c3490bd70d::t_0d5a0373f5bb3f 118-120,125-128,152-162,178-202,213,239,361-363,398-432,435,451-457,478,488,508-509,578-581,599-600,602,629-630,637,688-692,695-696,744,849-857,862-875
+Keep3/Overlay/IslandLockSummary.swift
+  s_8556c3490bd70d::t_ac4b3ae4a4f263 1-204
+Keep3/Overlay/IslandLockViews.swift
+  s_8556c3490bd70d::t_08fd6656ade078 1-102,150,159-163,166,170-171,173-176,216,228-588
+  s_8556c3490bd70d::t_7dae617808cdd8 103-149,151-158,164-165,167-169,172,177-215,217-227
+Keep3/Overlay/IslandLockWidgetGroup.swift
+  s_8556c3490bd70d::t_a216471312eb6b 1-120
+Keep3/Overlay/IslandMotion.swift
+  s_1bfa050585d67f::t_23d27c27526906 1-244
+Keep3/Overlay/IslandPresentation.swift
+  s_1bfa050585d67f::t_2493da2f73f209 1-262
+Keep3/Overlay/MediaScrollingLabel.swift
+  s_8556c3490bd70d::t_d5567ede0507a3 1-4,7-63,65-81,85-86,117-119
+  s_8556c3490bd70d::t_2f415ec774164f 5-6,64,82-84,87-116
+Keep3/Overlay/MediaSurfaceView.swift
+  s_ca4689d32dbf16::t_8b9269e12c22e1 9-31,44-49,88-93,155-206,210-212,215-234,246,275-281,295,298-305,310-330,332-334,347-349,351,355,390-401,403-406,413-417,437-471,602,637,677,683,701-716,750-755,773-777,779-780,782-783,806-810,834-835,847,866,869,871-900,903-906,919-920,928,931-937,939-952,954,956-961,972,975,979,981,984,989-1059,1061-1062,1064,1067,1069-1083,1086,1102-1103,1114-1115,1119,1122,1133-1135,1137,1159,1161,1163-1165,1167,1170,1182-1184,1221,1443-1470,1479-1485,1487-1589
+  s_ca4689d32dbf16::t_db730f962418c0 207-209,213-214,294,350,922-927,938,1060,1068,1471-1478,1486
+Keep3/Overlay/MediaWaveformView.swift
+  s_8556c3490bd70d::t_0ebfb7921a8e1e 69,88,92,100,121,129-132
+  s_8556c3490bd70d::t_7850cfc196185e 1-2,72-73,75-85,141-323
+Keep3/Overlay/SurfaceGestureRecognizer.swift
+  s_1bfa050585d67f::t_17b786da11d2cd 4,31-32,39-41,43-44,53-59,68,70-71,94-98,114,142-148,167-169,172-180,184-190,192-193,195-199,201-205,207,209-223,225-229,234-236
+Keep3/Overlay/SurfaceNavigationCoordinator.swift
+  s_8556c3490bd70d::t_773528d91db835 14,18,20-21,23,77,95,128-154,196,202,206,242,282-411,416-417,421,426-429,436,448-451,466-469,487-495,511-514,522-531,537-541,590
+Keep3/Overlay/TopSurfaceContent.swift
+  s_8556c3490bd70d::t_14001826c688d2 58,75
+Keep3/Overlay/TopSurfaceController.swift
+  s_1bfa050585d67f::t_85cf486dceb0bd 43-64,90-298,341-353,359-389,400-403,417-423
+Keep3/Overlay/TopSurfacePanel.swift
+  s_1bfa050585d67f::t_fd970d01d37e67 44,51-55,64-66,74-95,102-103,110,112,121-122,130-133,152,165-167,178-179,200-211,242-249,255-258,291-301,309-315,317-333,335-338,347-348,351-362,366-371,373,385-412,467-468,472-474,546-556,563-622,661-663,667-720,722,724-744,746-749,751,753-754,757-758,760-774,795-802,810-817,820-821,831-833,852-853,861-862,864,866-873,878-880,916,922,935-936,938-939,963-969,971-982,984-986,1000-1006,1009-1011,1021-1023,1069,1078
+  s_1bfa050585d67f::t_45abace3de36a4 67-73,198,212-238,316,334,341,372,779-780,803-804,822
+Keep3/Overlay/TopSurfacePresentation.swift
+  s_ca4689d32dbf16::t_7222d130c322a3 60-62,78-79,156,166-167,171
+Keep3/Overlay/TopSurfaceView.swift
+  s_ca4689d32dbf16::t_a6445ec753e349 55-56,59-62,309-310,313,317-319,321-322,326-328,332-347,349-350,352-356,358-378,752,945,948-955
+Keep3/Persistence/AppPreferences.swift
+  s_8556c3490bd70d::t_ee4e5c53445407 29-30,61,66
+Keep3/Persistence/IslandPreferences.swift
+  s_1bfa050585d67f::t_f86cb1df17e2bd 1-256
+Keep3/Persistence/MediaPreferences.swift
+  s_ca4689d32dbf16::t_cfc0334a82f61a 9-27,35-38,58-61,79-88,133-148,262-263,274-276
+Keep3/Resources/Assets.xcassets/DeviceAir.imageset/Contents.json
+  s_8556c3490bd70d::t_e90e535f8781fd 1-13
+Keep3/Resources/Assets.xcassets/DeviceBand.imageset/Contents.json
+  s_8556c3490bd70d::t_6c2400513aadee 1-13
+Keep3/Resources/Assets.xcassets/DeviceBud.imageset/Contents.json
+  s_8556c3490bd70d::t_f515340a16159b 1-13
+Keep3/Resources/Assets.xcassets/DeviceCushion.imageset/Contents.json
+  s_8556c3490bd70d::t_51065bd15e89f4 1-13
+Keep3/Resources/Assets.xcassets/DeviceLaptop.imageset/Contents.json
+  s_8556c3490bd70d::t_9a6d2addca9ccb 1-13
+Keep3/Resources/Assets.xcassets/DeviceMini.imageset/Contents.json
+  s_8556c3490bd70d::t_c54feb2b868655 1-13
+Keep3/Resources/Assets.xcassets/DeviceMonitor.imageset/Contents.json
+  s_8556c3490bd70d::t_9486bc8154e34d 1-13
+Keep3/Resources/Assets.xcassets/DevicePod.imageset/Contents.json
+  s_8556c3490bd70d::t_5fd61ca7eb408d 1-13
+Keep3/Resources/Assets.xcassets/DeviceSeal.imageset/Contents.json
+  s_8556c3490bd70d::t_05c6520904414d 1-13
+Keep3/Resources/Assets.xcassets/DeviceSport.imageset/Contents.json
+  s_8556c3490bd70d::t_b225dfa704e9e2 1-13
+Keep3/Resources/Assets.xcassets/DeviceStem.imageset/Contents.json
+  s_8556c3490bd70d::t_cb46ab33c0838b 1-13
+Keep3/Resources/Assets.xcassets/DeviceStereo.imageset/Contents.json
+  s_8556c3490bd70d::t_ab68dd45080597 1-13
+Keep3/Resources/Info.plist
+  s_8556c3490bd70d::t_4ee4fad52b1c3a 24,26-34
+Keep3/Resources/PlayingTab/manifest.json
+  s_8556c3490bd70d::t_bd9791f222c7b0 1-17
+Keep3/Resources/PlayingTab/worker.js
+  s_8556c3490bd70d::t_e18a0d16e0a592 1-54
+Keep3MediaService/MediaRemoteRuntime.swift
+  s_8556c3490bd70d::t_f7c444e3585d17 43,142,175,230,338-351,386,388-389,395,398,414,420,430-440,442,463-469,476,499-500,505-510,512-515,521-539,541,546,548-560,563,571,621-622,630,641,651,654-661,663-679
+Keep3MediaService/MediaRemoteService.swift
+  s_8556c3490bd70d::t_8c2f63c8928ad4 17-22,31,80,86-88,101,150-151,157-158,163-167,171-172,178-193,195,199-232,234-293,303-304,370-372,392-404,421,432,434,438-451,459,461-464,487,492-495,507-508,513,519,521,529-545,552,556-558,560-561,566-567,577-578,580-585,587-594,610,612-677,685-686,698,705,707,711,716,734-741
+Keep3Tests/App/EditorWindowControllerTests.swift
+  s_8556c3490bd70d::t_2a9e574b59aca6 9-44
+Keep3Tests/Calendar/CalendarAgendaTests.swift
+  s_8556c3490bd70d::t_bac2a03e92078f 1-539
+Keep3Tests/Calendar/CalendarPriorityLinkTests.swift
+  s_8556c3490bd70d::t_5af13d15064bea 1-672
+Keep3Tests/Calendar/CalendarSessionCoordinatorTests.swift
+  s_8556c3490bd70d::t_914aa874eda92f 9-70,288,319-320,322
+Keep3Tests/Media/MediaBrowserFocusTests.swift
+  s_8556c3490bd70d::t_407e34bb281cbc 1-191
+Keep3Tests/Media/MediaCommandCoordinatorTests.swift
+  s_8556c3490bd70d::t_fd15de47a9a5f3 240,266
+  s_8556c3490bd70d::t_dc9623a7f2c5ac 154-204,207-208,219,251-252,255-262,265,268-270,279
+Keep3Tests/Media/MediaPlaybackTests.swift
+  s_ca4689d32dbf16::t_ed23a7d777cb83 1-929
+Keep3Tests/Media/MediaRemoteSnapshotEncoderTests.swift
+  s_8556c3490bd70d::t_d1711b2172a958 16-319
+Keep3Tests/Media/MediaSourcePolicyTests.swift
+  s_8556c3490bd70d::t_7996a1c7df3b3c 6-23
+Keep3Tests/Media/MediaSurfaceInteractionModelTests.swift
+  s_8556c3490bd70d::t_15f16905683be5 7-86,199
+Keep3Tests/Overlay/IslandBehaviorTests.swift
+  s_8556c3490bd70d::t_22d93b89f261ec 1-718
+Keep3Tests/Overlay/IslandExperienceTests.swift
+  s_8556c3490bd70d::t_5d1404930957a8 1-227,371-496,498-518
+  s_8556c3490bd70d::t_aa0d4877202f6d 228-370,497
+Keep3Tests/Overlay/IslandInteractionTests.swift
+  s_8556c3490bd70d::t_98c602aed92775 1-77
+Keep3Tests/Overlay/IslandLifecycleTests.swift
+  s_8556c3490bd70d::t_eeb55979c3774b 1-553
+Keep3Tests/Overlay/IslandLockExperienceTests.swift
+  s_8556c3490bd70d::t_6f04e4f2aabc73 1-551
+Keep3Tests/Overlay/IslandLockInteractionTests.swift
+  s_8556c3490bd70d::t_6214b12f56db52 1-53,55-59,61-78,173-283,298-320,322-328,335-355,358,360-470
+  s_8556c3490bd70d::t_2e4f0f645db1c8 54,60,79-172,284-297,321,329-334,356-357,359
+Keep3Tests/Overlay/IslandLockPresenterTests.swift
+  s_8556c3490bd70d::t_f2b9117106db50 1,3-37,42-53,59,61-445,740-1142
+  s_8556c3490bd70d::t_7693a311e369e3 2,38-41,54-58,60,446-739
+Keep3Tests/Overlay/IslandRenderingTests.swift
+  s_8556c3490bd70d::t_f6a295dd0847bf 1-79,81-176
+  s_8556c3490bd70d::t_bca631180ac846 80
+Keep3Tests/Overlay/IslandTimelineTests.swift
+  s_8556c3490bd70d::t_176743cc0ac2a3 1-230
+Keep3Tests/Overlay/MediaSurfacePresentationTests.swift
+  s_ca4689d32dbf16::t_97daf6adcc8d69 284-306,405-442,455,496,503-504,557,567,576-579
+  s_ca4689d32dbf16::t_e73bce9f116d4f 502
+Keep3Tests/Overlay/SurfaceNavigationCoordinatorTests.swift
+  s_8556c3490bd70d::t_869a2b9652d6a6 164-222
+Keep3Tests/Overlay/TopSurfacePanelTests.swift
+  s_8556c3490bd70d::t_ba440a8583ac81 378-442
+Keep3Tests/Persistence/AppPreferencesTests.swift
+  s_1bfa050585d67f::t_b68cdbce25ad73 210-212,221-226
+Keep3Tests/Persistence/MediaPreferencesTests.swift
+  s_ca4689d32dbf16::t_23cb3b0b1f20fb 7-27
+Keep3UITests/Keep3UITests.swift
+  s_8556c3490bd70d::t_08113f65804906 647-653,717,733-741,757-771,803-1122,1127,1159-1161,1171
+  s_8556c3490bd70d::t_a2669669adfd72 772-802
+README.md
+  s_8556c3490bd70d::t_41bb4cbb248008 7-13
+design/AudioDevices/atlas.py
+  s_8556c3490bd70d::t_416174e6cbf907 1-33
+design/AudioDevices/render.py
+  s_8556c3490bd70d::t_6e106e562a6ed8 1-19,21-205,386-418,421-427,430-435
+  s_8556c3490bd70d::t_24275e87d07c73 20,206-385,419-420,428-429
+docs/keep3-island.md
+  s_1bfa050585d67f::t_53857b374bbe98 2,4-7,9-29,34-40,42-46,48-86
+  s_1bfa050585d67f::t_a3f56d9b1ff7b5 1,3,8,30-33,41,47
+docs/research/apple-platform-api-notes.md
+  s_8556c3490bd70d::t_4bef242eb4ee52 22-24,29-36,41
+scripts/tests/playing-tab.test.mjs
+  s_8556c3490bd70d::t_a89d9dcc4ae5b2 1-80
+Keep3/Overlay/MediaScrubber.swift
+  s_8556c3490bd70d::t_7ad4dac1aaf155 1-511
+Keep3/Resources/Assets.xcassets/DeviceQC35II.imageset/Contents.json
+  s_8556c3490bd70d::t_2944993f0eeb23 1-13
+Keep3Tests/Overlay/MediaScrubberTests.swift
+  s_8556c3490bd70d::t_df0d30b1872f1d 1-940
+Keep3Tests/Overlay/WaveformRenderingTests.swift
+  s_8556c3490bd70d::t_7130547b1e9892 1-120
+Keep3Tests/ProjectSmokeTests.swift
+  s_8556c3490bd70d::t_fa271d5a075f45 18,22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0909130c1509f770c19ad093de60605d4d02b4eb",
+  "prompts": {},
+  "sessions": {
+    "s_1bfa050585d67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27784-1d6f-7ab3-b879-423e617d9b91",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    },
+    "s_8556c3490bd70d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26e00-923b-7f82-b410-242bf1471699",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    },
+    "s_ca4689d32dbf16": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2771b-eca1-7780-88fd-ede6c917d1cf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  }
+}

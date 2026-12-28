@@ -1,0 +1,140 @@
+Keep3/Overlay/MediaSurfaceView.swift
+  s_ca4689d32dbf16::t_21e178763c7789 14-22,24-25,45-46,779-786,788-789,791-796
+  s_ca4689d32dbf16::t_4e1b271ba175f9 26-28,32-33,35,38,43-44,787,790
+  s_ca4689d32dbf16::t_b2fb541c10a402 23,29-31,34,36-37,39-42
+  s_ca4689d32dbf16::t_8452e0003d4bfe 4-5,7-10,72,109,123-126,1554
+Keep3/Features/Settings/MediaSettingsView.swift
+  s_ca4689d32dbf16::t_d74c7658f6c9ee 102,104-105,296
+Keep3/Persistence/MediaPreferences.swift
+  s_ca4689d32dbf16::t_d74c7658f6c9ee 45,68-69,104-105,188-189,272
+Keep3/Overlay/TopSurfacePresentation.swift
+  s_ca4689d32dbf16::t_d74c7658f6c9ee 74,84
+Keep3Tests/Overlay/MediaSurfacePresentationTests.swift
+  s_ca4689d32dbf16::t_ad8567e9df835d 525,533-537,539-544,546
+  s_ca4689d32dbf16::t_9ae37469145969 508-521,523-524,526-532,547-548
+  s_ca4689d32dbf16::t_5b0de7b8d242f8 538,545
+  s_ca4689d32dbf16::t_fda8883b3fc98c 522
+  s_ca4689d32dbf16::t_d74c7658f6c9ee 637
+Keep3Tests/Media/MediaPlaybackTests.swift
+  s_ca4689d32dbf16::t_d74c7658f6c9ee 360
+Keep3Tests/Persistence/MediaPreferencesTests.swift
+  s_ca4689d32dbf16::t_ad8567e9df835d 66-74
+  s_ca4689d32dbf16::t_d74c7658f6c9ee 39,82,91,103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f894e69fbc1faf6c43e618bd96fd7879bd37fbcd",
+  "prompts": {},
+  "sessions": {
+    "s_ca4689d32dbf16": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2771b-eca1-7780-88fd-ede6c917d1cf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "taobaorun <taobaorun@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0170d2b3706143": 11,
+    "t_04e45d292d1dac": 17,
+    "t_05f498655ee98d": 5,
+    "t_07673dc14c9075": 11,
+    "t_07d7c5d3431a9d": 7,
+    "t_08bd1229b69410": 2,
+    "t_0a82dfeb3d6ae7": 7,
+    "t_0aab6c08f485da": 5,
+    "t_0b0dfd41434e45": 36,
+    "t_0dfbf011c90748": 36,
+    "t_0fb7e7a7a2818c": 36,
+    "t_14eb83b652c1b1": 10,
+    "t_176529d8eb8ed2": 5,
+    "t_1de33b10246627": 5,
+    "t_21e178763c7789": 4,
+    "t_249329dccd28bc": 36,
+    "t_25869e82475884": 7,
+    "t_25fb416f2c27f6": 3,
+    "t_27a26772b855af": 24,
+    "t_2997a3017e4a1a": 24,
+    "t_2d3b521125f3a6": 15,
+    "t_31613627a99bab": 7,
+    "t_361982ef41bc2e": 5,
+    "t_37be24d8279689": 24,
+    "t_3b4aa0c09e9fa6": 36,
+    "t_3b57ccea43b14d": 2,
+    "t_3cdaeef6f9208d": 24,
+    "t_4652448b452400": 36,
+    "t_47e7fc79b6fb4d": 15,
+    "t_4831a7af8116f6": 2,
+    "t_4a1bc902d1d149": 5,
+    "t_4b33b48db6a1e2": 7,
+    "t_4d7057fc4346bf": 11,
+    "t_4e1b271ba175f9": 4,
+    "t_5073ba5cc01c69": 7,
+    "t_542c3e409ac777": 7,
+    "t_5536ca416a0658": 7,
+    "t_5b0de7b8d242f8": 4,
+    "t_5f1835d9b407e7": 5,
+    "t_5f64578bbeec4e": 4,
+    "t_62c596c1126ec3": 5,
+    "t_63440aac722469": 36,
+    "t_6731873509acb4": 33,
+    "t_6ab25c8296805b": 25,
+    "t_6bba0304b84539": 15,
+    "t_6daa9e249a2af8": 36,
+    "t_712e5395c0d480": 17,
+    "t_73304a8b0a0419": 36,
+    "t_773a7d1d10a7a3": 5,
+    "t_79662a670ef4a7": 5,
+    "t_7d51dd7bc9a683": 15,
+    "t_8452e0003d4bfe": 1,
+    "t_850d21b329682c": 9,
+    "t_858498fb60ec8c": 5,
+    "t_90cc0b6959b1a6": 36,
+    "t_914af055643318": 10,
+    "t_916fa67ad5eab3": 36,
+    "t_93d92389c8136c": 2,
+    "t_94d66ac30c3fd5": 5,
+    "t_962aa5fd3f3f31": 2,
+    "t_9ae37469145969": 1,
+    "t_9d2b40b9173c37": 25,
+    "t_9ec7250aa7b838": 36,
+    "t_a458e2f8d713bd": 10,
+    "t_a4f9c0c5a9bd6b": 11,
+    "t_ad8567e9df835d": 4,
+    "t_af5a54d434df75": 3,
+    "t_b2fb541c10a402": 4,
+    "t_b70889334a5322": 11,
+    "t_c0ed3600db2328": 35,
+    "t_c10b5c172d62c7": 5,
+    "t_c1a6fee6552bba": 13,
+    "t_c8736a63ff744e": 11,
+    "t_cc6d707996b20c": 36,
+    "t_ceccd4d2f8ab4a": 9,
+    "t_d13dc389c7cc0f": 5,
+    "t_d24b0d7f05fa03": 24,
+    "t_d74c7658f6c9ee": 4,
+    "t_d98525e972cd61": 15,
+    "t_da160f9b94f3cc": 7,
+    "t_dce244ca94c8cd": 36,
+    "t_dfffd251d79e7d": 9,
+    "t_e00b1a947088bb": 36,
+    "t_e12ad302bcda70": 7,
+    "t_e456daf248b064": 4,
+    "t_e49966543b4cbd": 30,
+    "t_e507ef42e94061": 8,
+    "t_e704d9435d5bd9": 5,
+    "t_e7aec66f654759": 7,
+    "t_e84b62a2ea1bc0": 5,
+    "t_edad09ec5e9d44": 15,
+    "t_ef23ab3a7898f1": 7,
+    "t_f1f18f46746280": 7,
+    "t_f209e29cc58b1c": 24,
+    "t_f3fd65d2847cff": 8,
+    "t_f6a51abd3bfbd6": 30,
+    "t_f6cfc7e5be2f6b": 9,
+    "t_f77fa9e90d28a7": 15,
+    "t_fda8883b3fc98c": 1
+  }
+}
